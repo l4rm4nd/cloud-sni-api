@@ -1,0 +1,236 @@
+"""Incremental importer for https://github.com/trickest/cloud (ssl/*.csv).
+
+Strategy:
+  1. Keep a shallow, checkout-less git clone (objects only, ~250 MB): the first run clones,
+     later runs `git fetch --depth 1` and so transfer only what changed, in one connection.
+  2. `git ls-tree` lists every ssl/*.csv with its blob SHA; only files whose SHA differs
+     from the stored one are parsed (read with `git cat-file`, no working tree needed).
+  3. Each changed file is merged in a single transaction, so the API keeps serving the
+     previous data until the swap commits (SQLite WAL).
+  4. Files removed upstream are purged. A sanity guard refuses to purge when the
+     listing looks broken (e.g. empty / drastically smaller than what we hold).
+"""
+import csv
+import datetime as dt
+import logging
+import io
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+
+from . import db
+
+log = logging.getLogger("updater")
+
+REPO_URL = os.getenv("TRICKEST_REPO_URL", "https://github.com/trickest/cloud.git")
+BRANCH = os.getenv("TRICKEST_BRANCH", "main")
+SUBDIR = os.getenv("TRICKEST_DIR", "ssl")
+REPO_DIR = os.getenv("REPO_DIR", "/data/repo")
+GIT_TIMEOUT = int(os.getenv("GIT_TIMEOUT", "1800"))
+MAX_PURGE_RATIO = 0.5  # never delete more than half of the known files in one run
+
+FILE_RE = re.compile(r"^ssl\d+\.csv$")
+HOST_RE = re.compile(r"^(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z][a-z0-9-]{0,62}$")
+
+csv.field_size_limit(1 << 24)
+_run_lock = threading.Lock()
+MAX_FAILED_RATIO = 0.01  # the dataset counts as ready if at most 1% of files failed
+state = {"running": False, "last_run": None, "last_success": None, "last_error": None,
+         "last_summary": None, "progress": None}
+
+
+def _git(*args: str, cwd: str | None = REPO_DIR, timeout: int = GIT_TIMEOUT) -> str:
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_GLOBAL": "/dev/null", "HOME": "/tmp"}
+    r = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
+    if r.returncode != 0:
+        raise RuntimeError(f"git {args[0]} failed: {r.stderr.strip()[:500]}")
+    return r.stdout
+
+
+def sync_repo() -> str:
+    """Clone or update the shallow object-only mirror; returns the commit SHA."""
+    if os.path.isdir(os.path.join(REPO_DIR, ".git")):
+        try:
+            _git("fetch", "--depth", "1", "--no-tags", "--prune", "origin", BRANCH)
+            _git("update-ref", "refs/heads/mirror", "FETCH_HEAD")
+            _git("reflog", "expire", "--expire=now", "--all")
+            _git("gc", "--prune=now", "--quiet")
+            return _git("rev-parse", "refs/heads/mirror").strip()
+        except (RuntimeError, subprocess.TimeoutExpired) as e:
+            log.warning("fetch failed (%s), re-cloning", e)
+    # Clone into a temp dir and swap, so a failed/partial clone never replaces a working mirror.
+    tmp = REPO_DIR + ".new"
+    shutil.rmtree(tmp, ignore_errors=True)
+    _git("clone", "--depth", "1", "--single-branch", "--no-tags", "--no-checkout", "--branch", BRANCH,
+         REPO_URL, tmp, cwd=None)
+    _git("update-ref", "refs/heads/mirror", "HEAD", cwd=tmp)
+    shutil.rmtree(REPO_DIR, ignore_errors=True)
+    os.rename(tmp, REPO_DIR)
+    return _git("rev-parse", "refs/heads/mirror").strip()
+
+
+def list_remote(commit: str) -> dict[str, str]:
+    """name -> blob SHA for every ssl/*.csv at the given commit."""
+    out = _git("ls-tree", "-r", commit, f"{SUBDIR}/")
+    files = {}
+    for line in out.splitlines():
+        meta, path = line.split("\t", 1)
+        mode, kind, sha = meta.split()
+        name = path.rsplit("/", 1)[-1]
+        if kind == "blob" and FILE_RE.match(name):
+            files[name] = sha
+    return files
+
+
+def parse_rows(lines):
+    """Yield (host, ip_int, wildcard) from the CSV lines of one file."""
+    reader = csv.reader(lines)
+    header = next(reader, None)
+    if not header or header[0].strip().lower() != "ip address":
+        raise ValueError(f"unexpected CSV header: {header}")
+    seen = set()
+    for row in reader:
+        if len(row) < 7:
+            continue
+        ip = db.ip_to_int(row[0].strip())
+        if ip is None:
+            continue
+        for name in [row[1]] + row[6].split("|"):
+            name = name.strip().lower().rstrip(".")
+            wildcard = 0
+            if name.startswith("*."):
+                name, wildcard = name[2:], 1
+            if not name or not HOST_RE.match(name):
+                continue
+            key = (name, ip)
+            if key in seen:
+                continue
+            seen.add(key)
+            yield name, ip, wildcard
+
+
+def read_file(blob_sha: str) -> list[tuple[str, int, int]]:
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "HOME": "/tmp"}
+    p = subprocess.Popen(["git", "cat-file", "blob", blob_sha], cwd=REPO_DIR, env=env,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        rows = list(parse_rows(io.TextIOWrapper(p.stdout, encoding="utf-8", errors="replace", newline="")))
+    finally:
+        p.stdout.close()
+        err = p.stderr.read().decode(errors="replace")
+        if p.wait() != 0:
+            raise RuntimeError(f"git cat-file {blob_sha}: {err.strip()[:200]}")
+    return rows
+
+
+def _now() -> str:
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+
+
+def _replace_file(con, name: str, sha: str, rows) -> None:
+    """Merge one file into the DB in a single transaction (readers see old or new, never a mix).
+
+    Rows already known keep their first_seen and only get last_seen bumped; rows that
+    are no longer in the file are removed.
+    """
+    ts = int(time.time())
+    with con:
+        row = con.execute("SELECT id FROM files WHERE name=?", (name,)).fetchone()
+        if row:
+            file_id = row[0]
+        else:
+            file_id = con.execute("INSERT INTO files(name, sha, imported_at) VALUES (?, '', ?)", (name, _now())).lastrowid
+        # A host/ip pair that moved between files is taken over by the newest file.
+        con.executemany(
+            "INSERT INTO hosts(rev_host, ip, wildcard, file_id, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(rev_host, ip) DO UPDATE SET wildcard=excluded.wildcard, "
+            "file_id=excluded.file_id, last_seen=excluded.last_seen",
+            ((db.reverse_host(h), ip, w, file_id, ts, ts) for h, ip, w in rows),
+        )
+        con.execute("DELETE FROM hosts WHERE file_id=? AND last_seen != ?", (file_id, ts))
+        con.execute(
+            "UPDATE files SET sha=?, rows=(SELECT COUNT(*) FROM hosts WHERE file_id=?), imported_at=? WHERE id=?",
+            (sha, file_id, _now(), file_id),
+        )
+
+
+def run_update(db_path: str) -> dict:
+    if not _run_lock.acquire(blocking=False):
+        return {"skipped": "update already running"}
+    state.update(running=True, last_run=time.time())
+    try:
+        commit = sync_repo()
+        remote = list_remote(commit)
+        if not remote:
+            raise RuntimeError("remote listing is empty, refusing to update")
+        con = db.connect(db_path)
+        known = dict(con.execute("SELECT name, sha FROM files"))
+        todo = [n for n, sha in remote.items() if known.get(n) != sha]
+        gone = [n for n in known if n not in remote]
+        if known and len(gone) > len(known) * MAX_PURGE_RATIO:
+            raise RuntimeError(f"{len(gone)}/{len(known)} files vanished upstream, refusing to purge")
+
+        failed: list[str] = []
+        done = 0
+        state["progress"] = {"done": 0, "total": len(todo)}
+
+        def fetch(n):
+            try:
+                return n, download(n), None
+            except Exception as e:  # noqa: BLE001
+                return n, None, e
+
+        for n in todo:
+            try:
+                rows = read_file(remote[n])
+            except Exception as e:  # noqa: BLE001
+                log.error("failed %s: %s", n, e)
+                failed.append(n)
+                continue
+            _replace_file(con, n, remote[n], rows)
+            done += 1
+            state["progress"]["done"] = done
+            if done % 200 == 0:
+                log.info("imported %d/%d changed files", done, len(todo))
+
+        for n in gone:
+            with con:
+                fid = con.execute("SELECT id FROM files WHERE name=?", (n,)).fetchone()[0]
+                con.execute("DELETE FROM hosts WHERE file_id=?", (fid,))
+                con.execute("DELETE FROM files WHERE id=?", (fid,))
+
+        summary = {"commit": commit[:12], "remote_files": len(remote), "changed": len(todo), "imported": done,
+                   "removed": len(gone), "failed": failed[:20], "failed_count": len(failed)}
+        with con:
+            db.set_meta(con, "last_update", _now())
+            if not failed:
+                db.set_meta(con, "last_complete_update", _now())
+            # "ready" gates the lookup endpoints; set once and kept, later updates swap data in place
+            if len(failed) <= len(remote) * MAX_FAILED_RATIO:
+                db.set_meta(con, "ready", "1")
+        con.execute("PRAGMA wal_checkpoint(PASSIVE)")
+        con.close()
+        state.update(last_summary=summary,
+                     last_error=f"{len(failed)} files failed (retried next run)" if failed else None)
+        if not failed:
+            state["last_success"] = time.time()
+        log.info("update finished: %s", summary)
+        return summary
+    except Exception as e:  # noqa: BLE001
+        log.exception("update failed")
+        state["last_error"] = str(e)
+        return {"error": str(e)}
+    finally:
+        state["running"] = False
+        state["progress"] = None
+        _run_lock.release()
+
+
+def scheduler(db_path: str, interval_hours: float) -> None:
+    """Update at start-up, then every interval. Failures never kill the loop."""
+    while True:
+        run_update(db_path)
+        time.sleep(max(interval_hours, 0.1) * 3600)
