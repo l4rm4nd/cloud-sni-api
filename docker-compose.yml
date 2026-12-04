@@ -5,7 +5,7 @@ services:
     container_name: cloud-sni-api
     restart: always
     environment:
-      #API_KEY: ${CLOUD_SNI_API_KEY:?set CLOUD_SNI_API_KEY (openssl rand -hex 32)}
+      API_KEY: ${CLOUD_SNI_API_KEY:?set CLOUD_SNI_API_KEY (openssl rand -hex 32)}
       UPDATE_INTERVAL_HOURS: ${UPDATE_INTERVAL_HOURS:-24}
       SHARED_SUFFIXES_EXTRA: ${SHARED_SUFFIXES_EXTRA:-}
       # Browser origins allowed to call the API directly (the bundled frontend)

@@ -51,6 +51,22 @@ docker logs -f cloud-sni-api     # first import: ~7 min, 3,210 files
 named volume `cloud-sni-data`. Use a named volume (or `chown 10001` a bind mount): the container
 runs as unprivileged uid 10001.
 
+## Web UI
+
+The compose file also starts a hardened `nginx:alpine` container (`cloud-sni-frontend`) that serves a
+small dependency-free UI from [`frontend/`](frontend) (bind-mounted read-only, no CDN, strict CSP) at
+**http://127.0.0.1:8081**. It supports domain and IP lookups, subdomain/max-age/limit options and
+pagination. Open it through that URL: a `file://` page is rejected by CORS.
+
+- **API token:** optional; set it under *Settings* (kept in the tab's session storage, or in
+  localStorage if "Remember token" is ticked). Sent as `Authorization: Bearer`.
+- **API URL:** the browser calls `http://127.0.0.1:9876` by default. Change it with
+  `FRONTEND_API_URL` (or per browser under *Settings*).
+- **CORS:** because the UI calls the API cross-origin, the API allows the origins in `CORS_ORIGINS`
+  (default `http://127.0.0.1:8081,http://localhost:8081`). Add your UI origin there if you serve it elsewhere.
+- **Same-origin alternative:** `FRONTEND_API_URL=/api` makes nginx proxy `/api/` to
+  `FRONTEND_API_UPSTREAM` (default `http://cloud-sni:8080`), so no CORS is needed. The proxy only passes GET/HEAD.
+
 ## Configuration
 
 | Variable | Default | Description |
@@ -59,6 +75,7 @@ runs as unprivileged uid 10001.
 | `UPDATE_INTERVAL_HOURS` | `12` | Update check interval. Upstream publishes weekly (Thursdays ~02:00 UTC), so `24` is plenty. |
 | `SHARED_SUFFIXES_EXTRA` | *(empty)* | Extra comma-separated multi-tenant suffixes to flag (see below). |
 | `MAX_RESULTS` | `5000` | Hard cap for results per request. |
+| `CORS_ORIGINS` | *(empty = CORS off)* | Comma-separated browser origins allowed to call the API (GET only). |
 | `DB_PATH` | `/data/cloud-sni.db` | SQLite file. |
 | `REPO_DIR` | `/data/repo` | Location of the git mirror. |
 | `TRICKEST_REPO_URL` / `TRICKEST_BRANCH` / `TRICKEST_DIR` | trickest/cloud / `main` / `ssl` | Upstream source. |
