@@ -112,8 +112,8 @@ Hostnames seen in cloud certificates for the domain (and its subdomains), with t
 }
 ```
 
-- **Matching is label-based.** `carexpert.de` returns `carexpert.de` and `*.carexpert.de`
-  names, but never `americancarexpert.de` or `carexpert.de.evil.com`. `subdomains=false` returns the exact name only.
+- **Matching is label-based.** `example.com` returns `example.com` and `*.example.com`
+  names, but never `notexample.com` or `example.com.evil.com`. `subdomains=false` returns the exact name only.
 - **Wildcards.** `*.foo.example.com` is stored as `foo.example.com`. `wildcard: true` means the name
   was **only ever seen as a wildcard** - it is *not* proof that `foo.example.com` exists as a host, but
   a good brute-force target. If the same name also appears literally (e.g. a certificate for both
