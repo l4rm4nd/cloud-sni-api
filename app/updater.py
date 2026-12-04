@@ -37,6 +37,8 @@ HOST_RE = re.compile(r"^(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z][a-z0
 
 csv.field_size_limit(1 << 24)
 _run_lock = threading.Lock()
+# Bump when the parsing rules change: all files are re-imported once (first_seen is preserved).
+PARSER_VERSION = "2"
 MAX_FAILED_RATIO = 0.01  # the dataset counts as ready if at most 1% of files failed
 state = {"running": False, "last_run": None, "last_success": None, "last_error": None,
          "last_summary": None, "progress": None}
@@ -91,7 +93,9 @@ def parse_rows(lines):
     header = next(reader, None)
     if not header or header[0].strip().lower() != "ip address":
         raise ValueError(f"unexpected CSV header: {header}")
-    seen = set()
+    # (host, ip) -> wildcard flag. A literal name wins over a wildcard for the same host/IP
+    # (e.g. a cert for both "foo.example.com" and "*.foo.example.com"): the host definitely exists.
+    found: dict[tuple[str, int], int] = {}
     for row in reader:
         if len(row) < 7:
             continue
@@ -106,10 +110,9 @@ def parse_rows(lines):
             if not name or not HOST_RE.match(name):
                 continue
             key = (name, ip)
-            if key in seen:
-                continue
-            seen.add(key)
-            yield name, ip, wildcard
+            found[key] = wildcard if key not in found else min(found[key], wildcard)
+    for (name, ip), wildcard in found.items():
+        yield name, ip, wildcard
 
 
 def read_file(blob_sha: str) -> list[tuple[str, int, int]]:
@@ -167,6 +170,10 @@ def run_update(db_path: str) -> dict:
         if not remote:
             raise RuntimeError("remote listing is empty, refusing to update")
         con = db.connect(db_path)
+        if db.get_meta(con, "parser_version") != PARSER_VERSION:
+            with con:
+                con.execute("UPDATE files SET sha=''")
+                db.set_meta(con, "parser_version", PARSER_VERSION)
         known = dict(con.execute("SELECT name, sha FROM files"))
         todo = [n for n, sha in remote.items() if known.get(n) != sha]
         gone = [n for n in known if n not in remote]

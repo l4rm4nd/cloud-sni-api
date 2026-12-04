@@ -4,6 +4,8 @@ import logging
 import os
 import re
 import threading
+import time
+from datetime import datetime
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
@@ -48,6 +50,17 @@ def require_ready():
                             headers={"Retry-After": "60"})
 
 
+def _reference_time(con) -> int:
+    """Epoch of the last completed sync (falls back to now): the anchor for max_age_days."""
+    last = db.get_meta(con, "last_complete_update")
+    if last:
+        try:
+            return int(datetime.fromisoformat(last).timestamp())
+        except ValueError:
+            pass
+    return int(time.time())
+
+
 def _ip(n: int) -> str:
     return str(ipaddress.IPv4Address(n))
 
@@ -82,8 +95,15 @@ def refresh():
 @app.get("/search", dependencies=[Depends(auth), Depends(require_ready)])
 def search(domain: str = Query(..., min_length=3, max_length=253),
            subdomains: bool = True,
-           limit: int = Query(1000, ge=1)):
-    """Hostnames seen in cloud certificates for `domain` (and its subdomains) with their IPs."""
+           limit: int = Query(1000, ge=1),
+           cursor: str | None = Query(None, max_length=300),
+           max_age_days: int | None = Query(None, ge=1)):
+    """Hostnames seen in cloud certificates for `domain` (and its subdomains) with their IPs.
+
+    Paginated by hostname: when `truncated` is true, pass `next_cursor` as `cursor` for the next page.
+    `max_age_days` drops entries not confirmed by an import within that many days (measured from the
+    last completed sync), which filters out stale data from retired ranges.
+    """
     d = domain.strip().lower().rstrip(".").removeprefix("*.")
     if not DOMAIN_RE.match(d):
         raise HTTPException(400, "invalid domain")
@@ -92,30 +112,45 @@ def search(domain: str = Query(..., min_length=3, max_length=253),
     con = db.reader(DB_PATH)
     # PK range scans: the exact name, plus every key in ["<rev>.", "<rev>/") = all subdomains
     # ('/' is the character right after '.').
-    if subdomains:
-        rows = con.execute(
-            "SELECT rev_host, ip, wildcard, first_seen, last_seen FROM hosts WHERE rev_host = ?1 "
-            "OR (rev_host >= ?2 AND rev_host < ?3) LIMIT ?4",
-            (rev, rev + ".", rev + "/", limit + 1)).fetchall()
-    else:
-        rows = con.execute("SELECT rev_host, ip, wildcard, first_seen, last_seen FROM hosts WHERE rev_host = ? LIMIT ?",
-                           (rev, limit + 1)).fetchall()
+    where = "(rev_host = :rev OR (rev_host >= :lo AND rev_host < :hi))" if subdomains else "rev_host = :rev"
+    params: dict = {"rev": rev, "lo": rev + ".", "hi": rev + "/", "limit": limit + 1}
+    if not subdomains:
+        params.pop("lo"), params.pop("hi")
+    if cursor:
+        where += " AND rev_host > :cursor"
+        params["cursor"] = cursor
+    if max_age_days:
+        where += " AND last_seen >= :cutoff"
+        params["cutoff"] = _reference_time(con) - max_age_days * 86400
+    rows = con.execute(
+        f"SELECT rev_host, ip, wildcard, first_seen, last_seen FROM hosts WHERE {where} "
+        "ORDER BY rev_host, ip LIMIT :limit", params).fetchall()
+
     truncated = len(rows) > limit
-    rows = rows[:limit]
+    next_cursor = None
+    if truncated:
+        overflow_host = rows[limit][0]
+        rows = rows[:limit]
+        # Keep pages on whole-host boundaries: drop the trailing, possibly incomplete host.
+        complete = [r for r in rows if r[0] != overflow_host]
+        if complete:
+            rows = complete
+        next_cursor = rows[-1][0]
 
     hosts: dict[str, dict] = {}
     ranges: dict[str, set] = {}
     for rev_host, ip, wildcard, first, last in rows:
         name = db.unreverse_host(rev_host)
-        h = hosts.setdefault(name, {"hostname": name, "wildcard": False, "first_seen": first, "last_seen": last, "ips": []})
+        h = hosts.setdefault(name, {"hostname": name, "wildcard": True, "first_seen": first, "last_seen": last, "ips": []})
         h["ips"].append({"ip": _ip(ip), "first_seen": db.iso(first), "last_seen": db.iso(last)})
-        h["wildcard"] = h["wildcard"] or bool(wildcard)
+        # wildcard=true means the name was ONLY ever seen as "*.<name>" - not a confirmed host.
+        h["wildcard"] = h["wildcard"] and bool(wildcard)
         h["first_seen"] = min(h["first_seen"], first)
         h["last_seen"] = max(h["last_seen"], last)
         ranges.setdefault(_cidr24(ip), set()).add(name)
-    is_shared, parent = shared_info(d)
     for h in hosts.values():
         h["first_seen"], h["last_seen"] = db.iso(h["first_seen"]), db.iso(h["last_seen"])
+    is_shared, parent = shared_info(d)
     return {
         "domain": d,
         # True: `domain` is itself a multi-tenant cloud suffix, hits belong to unrelated customers.
@@ -123,6 +158,7 @@ def search(domain: str = Query(..., min_length=3, max_length=253),
         # Set when `domain` is a tenant name below such a suffix (ownership must be confirmed separately).
         "under_shared_suffix": parent,
         "truncated": truncated,
+        "next_cursor": next_cursor,
         "hostnames": sorted(hosts.values(), key=lambda x: x["hostname"]),
         "ranges": [{"cidr": c, "hostnames": sorted(v)} for c, v in sorted(ranges.items())],
     }

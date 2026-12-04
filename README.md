@@ -35,6 +35,7 @@ subdomains are therefore one contiguous key range, answered by a single B-tree r
 - Each changed file is merged in one transaction; readers (WAL) see the old or the new state, never a mix.
 - Unchanged entries keep their `first_seen`, only `last_seen` moves forward; entries that disappear upstream are removed.
 - The updater refuses to purge when more than half of the known files vanish or the upstream listing is empty.
+- When the parsing rules change (`PARSER_VERSION`), all files are re-imported once automatically; `first_seen` is kept.
 - Failed files are logged and retried on the next run. The API becomes **ready** once a run finished with at most 1% failed files.
 - Until the first import is complete, lookup endpoints return `503` (with progress) instead of partial data. Afterwards updates happen in the background while the old data keeps being served.
 
@@ -70,7 +71,7 @@ Run a single worker (the default): the updater thread lives in the API process a
 
 All endpoints except `/health` require the API key.
 
-### `GET /search?domain=example.com&subdomains=true&limit=1000`
+### `GET /search?domain=example.com&subdomains=true&limit=1000&cursor=&max_age_days=`
 
 Hostnames seen in cloud certificates for the domain (and its subdomains), with their IPs.
 
@@ -80,6 +81,7 @@ Hostnames seen in cloud certificates for the domain (and its subdomains), with t
   "shared_suffix": false,
   "under_shared_suffix": null,
   "truncated": false,
+  "next_cursor": null,
   "hostnames": [
     {
       "hostname": "api.example.com",
@@ -95,12 +97,19 @@ Hostnames seen in cloud certificates for the domain (and its subdomains), with t
 
 - **Matching is label-based.** `carexpert.de` returns `carexpert.de` and `*.carexpert.de`
   names, but never `americancarexpert.de` or `carexpert.de.evil.com`. `subdomains=false` returns the exact name only.
-- **Wildcards.** `*.foo.example.com` is stored as `foo.example.com` with `wildcard: true` - a good
-  brute-force target. A leading `*.` in the query is ignored.
+- **Wildcards.** `*.foo.example.com` is stored as `foo.example.com`. `wildcard: true` means the name
+  was **only ever seen as a wildcard** - it is *not* proof that `foo.example.com` exists as a host, but
+  a good brute-force target. If the same name also appears literally (e.g. a certificate for both
+  `foo.example.com` and `*.foo.example.com`), `wildcard` is `false`: the host is confirmed. A leading `*.`
+  in the query is ignored.
 - **Ranges** are the /24 around each IP; the dataset carries no provider information.
-- **`first_seen` / `last_seen`** are when *this service* first imported / last confirmed the entry
-  (not when trickest scanned it). Hostname-level values span all its IPs.
-- **`truncated`** is `true` when `limit` (max `MAX_RESULTS`) cut the result off.
+- **`first_seen` / `last_seen`** are when *this service* first imported / last re-confirmed the entry in
+  an updated CSV (not when trickest scanned it). A file that upstream stops updating therefore ages out.
+  Hostname-level values span all its IPs.
+- **Pagination.** Results are ordered by hostname. When `truncated` is `true`, request the next page with
+  `cursor=<next_cursor>`; pages always contain whole hostnames. `limit` is capped at `MAX_RESULTS`.
+- **Freshness.** `max_age_days=N` drops entries whose `last_seen` is older than N days, measured from the
+  last completed sync. Use it to ignore stale data from ranges that are no longer being scanned.
 
 #### Shared cloud suffixes
 
