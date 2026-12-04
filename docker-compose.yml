@@ -5,9 +5,11 @@ services:
     container_name: cloud-sni-api
     restart: always
     environment:
-      API_KEY: ${CLOUD_SNI_API_KEY:?set CLOUD_SNI_API_KEY (openssl rand -hex 32)}
+      #API_KEY: ${CLOUD_SNI_API_KEY:?set CLOUD_SNI_API_KEY (openssl rand -hex 32)}
       UPDATE_INTERVAL_HOURS: ${UPDATE_INTERVAL_HOURS:-24}
       SHARED_SUFFIXES_EXTRA: ${SHARED_SUFFIXES_EXTRA:-}
+      # Browser origins allowed to call the API directly (the bundled frontend)
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://127.0.0.1:8081,http://localhost:8081}
     volumes:
       # Named volume inherits the image's /data ownership (container runs as uid 10001)
       - cloud-sni-data:/data
@@ -28,6 +30,29 @@ services:
       interval: 30s
       timeout: 5s
       retries: 5
+
+  frontend:
+    image: nginx:alpine
+    container_name: cloud-sni-frontend
+    restart: always
+    depends_on:
+      - cloud-sni
+    environment:
+      # URL the browser uses to reach the API (default: the API's published port; needs CORS_ORIGINS above).
+      # Set FRONTEND_API_URL=/api to use nginx's same-origin proxy to API_UPSTREAM instead (no CORS needed).
+      API_URL: ${FRONTEND_API_URL:-http://127.0.0.1:9876}
+      API_UPSTREAM: ${FRONTEND_API_UPSTREAM:-http://127.0.0.1:9876}
+      NGINX_ENVSUBST_FILTER: ^API_
+    volumes:
+      - ./frontend/index.html:/usr/share/nginx/html/index.html:ro
+      - ./frontend/app.js:/usr/share/nginx/html/app.js:ro
+      - ./frontend/style.css:/usr/share/nginx/html/style.css:ro
+      - ./frontend/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./frontend/nginx.conf:/etc/nginx/nginx.conf:ro
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:8081:8080"
 
 volumes:
   cloud-sni-data:

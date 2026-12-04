@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cloud SNI</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="config.js"></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="logo">☁</span> Cloud SNI</div>
+    <div class="top-right">
+      <span id="health" class="pill">…</span>
+      <button id="settingsBtn" class="btn ghost" type="button">Settings</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <h1>Find hosts behind cloud certificates</h1>
+      <p>Look up hostnames and IPs seen in TLS certificates for a domain, or reverse-lookup an IPv4 address.</p>
+      <form id="form" class="search" autocomplete="off">
+        <div class="seg" role="tablist">
+          <button type="button" class="active" data-mode="domain">Domain</button>
+          <button type="button" data-mode="ip">IP</button>
+        </div>
+        <input id="q" type="text" placeholder="example.com" required spellcheck="false" autofocus>
+        <button class="btn primary" type="submit">Search</button>
+      </form>
+      <div id="opts" class="opts">
+        <label class="check"><input id="subs" type="checkbox" checked> Include subdomains</label>
+        <label>Max age (days) <input id="age" type="number" min="1" placeholder="any"></label>
+        <label>Limit <input id="limit" type="number" min="1" value="1000"></label>
+      </div>
+    </section>
+
+    <div id="msg" class="msg" hidden></div>
+    <section id="results" hidden></section>
+  </main>
+
+  <dialog id="settings">
+    <form method="dialog">
+      <h2>Settings</h2>
+      <label class="field">API URL
+        <input id="apiUrl" type="text" placeholder="/api or https://host:9876" spellcheck="false">
+      </label>
+      <label class="field">API token <small>(optional)</small>
+        <input id="token" type="password" placeholder="Bearer token / API key" spellcheck="false">
+      </label>
+      <label class="check"><input id="remember" type="checkbox"> Remember token in this browser</label>
+      <div class="actions">
+        <button class="btn ghost" value="cancel">Cancel</button>
+        <button id="save" class="btn primary" value="save">Save</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

@@ -9,6 +9,7 @@ from datetime import datetime
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
 
 from . import db, updater
 from .shared_suffixes import shared_info
@@ -32,6 +33,12 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="OSINTIA cloud SNI lookup", lifespan=lifespan)
+
+# Comma-separated allowed browser origins (e.g. the bundled frontend); disabled when empty
+CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]
+if CORS_ORIGINS:
+    app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_methods=["GET"],
+                       allow_headers=["Authorization", "X-API-Key"])
 
 
 def auth(authorization: str | None = Header(default=None), x_api_key: str | None = Header(default=None)):
