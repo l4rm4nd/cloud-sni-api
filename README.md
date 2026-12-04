@@ -54,9 +54,11 @@ runs as unprivileged uid 10001.
 ## Web UI
 
 The compose file also starts a hardened `nginx:alpine` container (`cloud-sni-frontend`) that serves a
-small dependency-free UI from [`frontend/`](frontend) (bind-mounted read-only, no CDN, strict CSP) at
-**http://127.0.0.1:8081**. It supports domain and IP lookups, subdomain/max-age/limit options and
-pagination. Open it through that URL: a `file://` page is rejected by CORS.
+small UI from [`frontend/`](frontend) (bind-mounted read-only, no CDN, strict CSP; Bootstrap 5, jQuery and
+DataTables are vendored in [`frontend/vendor/`](frontend/vendor)) at
+**http://127.0.0.1:8081**. It supports domain, IP and organization lookups, subdomain/max-age/limit options and
+pagination. Results are shown in sortable DataTables with global and per-column filters and Copy / Excel
+export buttons; clicking an IP looks it up, clicking an organization lists its IPs. Open it through that URL: a `file://` page is rejected by CORS.
 
 - **API token:** optional; set it under *Settings* (kept in the tab's session storage, or in
   localStorage if "Remember token" is ticked). Sent as `Authorization: Bearer`.
@@ -138,9 +140,24 @@ belong to arbitrary customers. Nothing is filtered, but the response tells you:
 - `under_shared_suffix: "onmicrosoft.com"` - the searched name is a tenant below such a suffix
   (e.g. `contoso.onmicrosoft.com`); verify ownership before treating hits as in-scope.
 
+### `GET /orgs?q=carexpert&limit=25`
+
+Fuzzy search over the certificate Organization field (case-insensitive substring match via SQLite FTS5 trigram;
+every word of `q` needs 3+ characters and must occur in the name). Returns
+`{"results": [{"id", "name", "entries"}]}`, best match first.
+
+### `GET /org/{id}`
+
+IPs and certificate common names recorded for one organization: `{"id", "name", "truncated", "entries": [{"ip", "common_name"}]}`.
+
 ### `GET /ip/{ipv4}`
 
 Hostnames seen on an IP: `{"ip": "...", "hostnames": [{"hostname", "first_seen", "last_seen"}]}`.
+
+### `GET /stats`
+
+Dataset totals shown on the dashboard: `{"files", "entries", "hostnames", "ips", "organizations", "last_update"}`.
+Computed once after each import (empty until the first import after upgrading finishes).
 
 ### `GET /status`
 

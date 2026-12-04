@@ -47,3 +47,12 @@ dialog h2{margin-top:0}
 .field{display:block;margin-bottom:14px;color:var(--mut);font-size:13px}
 .field input{display:block;width:100%;margin-top:4px;background:var(--bg);border:1px solid var(--bd);color:var(--tx);border-radius:8px;padding:9px 10px;font:inherit}
 .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+.dt-wrap{--bs-body-bg:var(--panel);--bs-body-color:var(--tx);--bs-border-color:var(--bd);--bs-secondary-bg:var(--panel2);--bs-table-bg:transparent;background:var(--panel);border:1px solid var(--bd);border-radius:12px;padding:12px;overflow-x:auto;color:var(--tx);font-size:14px}
+.dt-wrap .mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;word-break:break-all}
+.dt-wrap td.ip-cell{cursor:pointer}
+.dt-wrap td.ip-cell:hover{color:var(--ac)}
+.dt-wrap tbody tr{cursor:default}
+#orgDetail{margin-top:8px}
+tr.filters th{font-weight:400;padding:4px}
+.dt-wrap .btn{padding:4px 12px}
+.dbstats{margin:28px 0 0}.dbstats .stat b{font-size:20px}

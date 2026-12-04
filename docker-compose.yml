@@ -5,7 +5,7 @@ services:
     container_name: cloud-sni-api
     restart: always
     environment:
-      API_KEY: ${CLOUD_SNI_API_KEY:?set CLOUD_SNI_API_KEY (openssl rand -hex 32)}
+      API_KEY: ${CLOUD_SNI_API_KEY:-}
       UPDATE_INTERVAL_HOURS: ${UPDATE_INTERVAL_HOURS:-24}
       SHARED_SUFFIXES_EXTRA: ${SHARED_SUFFIXES_EXTRA:-}
       # Browser origins allowed to call the API directly (the bundled frontend)
@@ -47,6 +47,7 @@ services:
       - ./frontend/index.html:/usr/share/nginx/html/index.html:ro
       - ./frontend/app.js:/usr/share/nginx/html/app.js:ro
       - ./frontend/style.css:/usr/share/nginx/html/style.css:ro
+      - ./frontend/vendor:/usr/share/nginx/html/vendor:ro
       - ./frontend/default.conf.template:/etc/nginx/templates/default.conf.template:ro
       - ./frontend/nginx.conf:/etc/nginx/nginx.conf:ro
     security_opt:

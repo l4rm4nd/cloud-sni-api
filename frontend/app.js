@@ -1,8 +1,14 @@
 (() => {
+  // Bootstrap follows the OS colour scheme, like the rest of the page
+  const scheme = window.matchMedia("(prefers-color-scheme: light)");
+  const applyScheme = () => document.documentElement.setAttribute("data-bs-theme", scheme.matches ? "light" : "dark");
+  applyScheme();
+  scheme.addEventListener("change", applyScheme);
   const $ = (id) => document.getElementById(id);
   const cfgUrl = (window.CONFIG && window.CONFIG.apiUrl) || "http://127.0.0.1:9876";
   let mode = "domain";
   let last = null; // pagination state of the last domain search
+  let hostsTable = null;
 
   const getUrl = () => (localStorage.getItem("apiUrl") || cfgUrl).replace(/\/+$/, "");
   const getToken = () => sessionStorage.getItem("token") || localStorage.getItem("token") || "";
@@ -42,56 +48,74 @@
   const fmt = (s) => (s ? s.replace("T", " ").replace(/\+00:00$|Z$/, " UTC") : "-");
   const stat = (label, value) => el("div", "stat", null, [el("b", null, String(value)), el("span", null, label)]);
 
-  function chip(text, onShift) {
-    const c = el("button", "chip", text);
-    c.type = "button";
-    c.title = "Click to copy" + (onShift ? ", shift-click to look up" : "");
-    c.addEventListener("click", (e) => {
-      if (e.shiftKey && onShift) return onShift();
-      if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {});
-    });
-    return c;
+  const text = DataTable.render.text(); // escapes cell content: API data is never parsed as HTML
+  const col = (title, data, extra) => Object.assign({ title, data, render: text }, extra);
+
+  // Builds a DataTable with sorting, paging, global search, a per-column filter row and copy/excel buttons.
+  function makeTable(root, title, columns, data, opts) {
+    root.appendChild(el("h2", "sec", title));
+    const table = el("table", "table table-sm table-hover table-striped w-100");
+    const wrap = el("div", "dt-wrap", null, [table]);
+    root.appendChild(wrap);
+    const dt = new DataTable(table, Object.assign({
+      data, columns, pageLength: 25, lengthMenu: [10, 25, 100, 500],
+      layout: { topStart: "buttons", topEnd: "search", bottomStart: ["pageLength", "info"], bottomEnd: "paging" },
+      buttons: [
+        { extend: "copy", text: "Copy" },
+        { extend: "excel", text: "Excel", title: null, filename: (opts && opts.filename) || "cloud-sni" },
+      ],
+      initComplete() {
+        const api = this.api();
+        const tr = el("tr", "filters");
+        api.columns().every(function () {
+          const input = el("input", "form-control form-control-sm");
+          input.type = "search";
+          input.placeholder = "Filter";
+          input.setAttribute("aria-label", "Filter " + this.header().textContent);
+          input.addEventListener("input", () => { if (this.search() !== input.value) this.search(input.value).draw(); });
+          tr.appendChild(el("th", null, null, [input]));
+        });
+        api.table().header().appendChild(tr);
+      },
+    }, opts && opts.dt));
+    return dt;
   }
+
+  function lookupIpOnClick(dt) {
+    dt.on("click", "td.ip-cell", (e) => { setMode("ip"); $("q").value = e.currentTarget.textContent; run(false); });
+  }
+
+  const ipCol = () => col("IP", "ip", { className: "ip-cell mono", createdCell: (td) => { td.title = "Click to look up this IP"; } });
 
   function renderDomain(d, append) {
     const root = $("results");
-    if (!append) root.replaceChildren();
-    root.hidden = false;
     last = d.next_cursor ? { cursor: d.next_cursor } : null;
+    const rows = d.hostnames.flatMap((h) => h.ips.map((i) => ({
+      hostname: h.hostname, ip: i.ip, wildcard: h.wildcard ? "wildcard only" : "", first_seen: fmt(i.first_seen), last_seen: fmt(i.last_seen),
+    })));
 
-    let box;
-    if (!append) {
-      const ipCount = new Set(d.hostnames.flatMap((h) => h.ips.map((i) => i.ip))).size;
+    if (append && hostsTable) {
+      hostsTable.rows.add(rows).draw(false);
+    } else {
+      root.replaceChildren();
+      const ipCount = new Set(rows.map((r) => r.ip)).size;
       root.appendChild(el("div", "stats", null, [
         stat("Hostnames", d.hostnames.length), stat("Unique IPs", ipCount), stat("/24 ranges", d.ranges.length),
       ]));
       if (d.shared_suffix) msg("This domain is a multi-tenant cloud suffix: hits belong to unrelated customers.", "warn");
       else if (d.under_shared_suffix) msg("Below shared suffix " + d.under_shared_suffix + ": confirm ownership separately.", "warn");
-      root.appendChild(el("h2", "sec", "Hostnames"));
-      box = el("div");
-      box.id = "hostsBox";
-      root.appendChild(box);
-    } else {
-      box = $("hostsBox");
-    }
-
-    d.hostnames.forEach((h) => {
-      const title = el("h3", null, h.hostname);
-      if (h.wildcard) title.appendChild(el("span", "tag warn", "wildcard only"));
-      const chips = el("div", "chips", null, h.ips.map((i) => chip(i.ip, () => { setMode("ip"); $("q").value = i.ip; run(false); })));
-      box.appendChild(el("div", "card", null, [
-        title, el("div", "meta", "First seen " + fmt(h.first_seen) + " · Last seen " + fmt(h.last_seen)), chips,
-      ]));
-    });
-
-    if (!append && d.ranges.length) {
-      root.appendChild(el("h2", "sec", "IP ranges"));
-      d.ranges.forEach((r) => {
-        root.appendChild(el("div", "card", null, [
-          el("h3", null, r.cidr, [el("span", "tag", r.hostnames.length + " host(s)")]),
-          el("div", "chips", null, r.hostnames.map((n) => chip(n))),
-        ]));
-      });
+      root.hidden = false;
+      if (!rows.length) { root.hidden = true; msg("No results.", ""); return; }
+      hostsTable = makeTable(root, "Hostnames", [
+        col("Hostname", "hostname", { className: "mono" }), ipCol(), col("Wildcard", "wildcard"),
+        col("First seen", "first_seen"), col("Last seen", "last_seen"),
+      ], rows, { filename: "cloud-sni-" + $("q").value.trim() });
+      lookupIpOnClick(hostsTable);
+      if (d.ranges.length) {
+        makeTable(root, "IP ranges", [
+          col("CIDR", "cidr", { className: "mono" }), col("Hosts", "count", { className: "text-end" }), col("Hostnames", "hostnames", { className: "mono" }),
+        ], d.ranges.map((r) => ({ cidr: r.cidr, count: r.hostnames.length, hostnames: r.hostnames.join(", ") })), { filename: "cloud-sni-ranges" });
+      }
     }
 
     const old = $("more");
@@ -103,7 +127,6 @@
       b.addEventListener("click", () => run(true));
       root.appendChild(b);
     }
-    if (!append && !d.hostnames.length) { root.hidden = true; msg("No results.", ""); }
   }
 
   function renderIp(d) {
@@ -111,13 +134,38 @@
     root.replaceChildren();
     root.hidden = false;
     root.appendChild(el("div", "stats", null, [stat("IP", d.ip), stat("Hostnames", d.hostnames.length)]));
-    d.hostnames.forEach((h) => {
-      root.appendChild(el("div", "card", null, [
-        el("h3", null, h.hostname),
-        el("div", "meta", "First seen " + fmt(h.first_seen) + " · Last seen " + fmt(h.last_seen)),
-      ]));
+    if (!d.hostnames.length) { root.hidden = true; msg("No results.", ""); return; }
+    makeTable(root, "Hostnames", [
+      col("Hostname", "hostname", { className: "mono" }), col("First seen", "first_seen"), col("Last seen", "last_seen"),
+    ], d.hostnames.map((h) => ({ hostname: h.hostname, first_seen: fmt(h.first_seen), last_seen: fmt(h.last_seen) })), { filename: "cloud-sni-" + d.ip });
+  }
+
+  function renderOrgs(d) {
+    const root = $("results");
+    root.replaceChildren();
+    root.hidden = false;
+    if (!d.results.length) { root.hidden = true; msg("No results.", ""); return; }
+    root.appendChild(el("div", "stats", null, [stat("Organizations", d.results.length)]));
+    const dt = makeTable(root, "Organizations (click a row to list its IPs)", [
+      col("Organization", "name"), col("Entries", "entries", { className: "text-end" }),
+    ], d.results, { filename: "cloud-sni-orgs", dt: { order: [] } });
+    const detail = el("div");
+    detail.id = "orgDetail";
+    root.appendChild(detail);
+    dt.on("click", "tbody tr", async (e) => {
+      const data = dt.row(e.currentTarget).data();
+      if (!data) return;
+      try {
+        const o = await api("/org/" + data.id);
+        detail.replaceChildren();
+        if (o.truncated) msg("Only the first " + o.entries.length + " entries are shown.", "warn");
+        makeTable(detail, o.name, [col("IP", "ip", { className: "mono" }), col("Common name", "common_name", { className: "mono" })],
+          o.entries, { filename: "cloud-sni-org-" + o.id });
+        detail.scrollIntoView({ behavior: "smooth" });
+      } catch (err) {
+        msg(err.message, "err");
+      }
     });
-    if (!d.hostnames.length) { root.hidden = true; msg("No results.", ""); }
   }
 
   async function run(more) {
@@ -129,6 +177,8 @@
     try {
       if (mode === "ip") {
         renderIp(await api("/ip/" + encodeURIComponent(q)));
+      } else if (mode === "org") {
+        renderOrgs(await api("/orgs?" + new URLSearchParams({ q, limit: 200 })));
       } else {
         const p = new URLSearchParams({ domain: q, subdomains: $("subs").checked, limit: $("limit").value || 1000 });
         if ($("age").value) p.set("max_age_days", $("age").value);
@@ -148,8 +198,23 @@
   function setMode(m) {
     mode = m;
     document.querySelectorAll(".seg button").forEach((b) => b.classList.toggle("active", b.dataset.mode === m));
-    $("q").placeholder = m === "ip" ? "1.2.3.4" : "example.com";
-    $("opts").hidden = m === "ip";
+    $("q").placeholder = { ip: "1.2.3.4", org: "organization name", domain: "example.com" }[m];
+    $("opts").hidden = m !== "domain";
+  }
+
+  async function loadStats() {
+    const box = $("dbstats");
+    try {
+      const d = await api("/stats");
+      if (d.entries == null) { box.hidden = true; return; }
+      const n = (v) => v.toLocaleString();
+      box.replaceChildren(stat("Entries", n(d.entries)), stat("Hostnames", n(d.hostnames)), stat("Unique IPs", n(d.ips)),
+        stat("Organizations", n(d.organizations)), stat("Files", n(d.files)),
+        stat("Last full sync", d.last_update ? fmt(d.last_update) : "-"));
+      box.hidden = false;
+    } catch (_) {
+      box.hidden = true;
+    }
   }
 
   async function health() {
@@ -182,6 +247,8 @@
     localStorage.removeItem("token");
     if (t) ($("remember").checked ? localStorage : sessionStorage).setItem("token", t);
     health();
+    loadStats();
   });
   health();
+  loadStats();
 })();
