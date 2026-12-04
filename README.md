@@ -9,6 +9,9 @@ local SQLite database and lets you ask: *"which hostnames in cloud IP space belo
 `example.com`, and on which IPs / ranges?"* - useful for finding subdomains that never show up in DNS-based
 enumeration.
 
+<img width="1340" height="984" alt="image" src="https://github.com/user-attachments/assets/d9c1e38a-3420-4412-9e6f-43afcdd0658f" />
+
+
 ## How it works
 
 ```
