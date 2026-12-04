@@ -1,4 +1,5 @@
 import hmac
+import json
 import ipaddress
 import logging
 import os
@@ -6,6 +7,7 @@ import re
 import threading
 import time
 from datetime import datetime
+from difflib import SequenceMatcher
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
@@ -91,6 +93,14 @@ def status():
             "ready": db.get_meta(con, "ready") == "1", "updater": updater.state}
 
 
+@app.get("/stats", dependencies=[Depends(auth)])
+def stats():
+    """Dataset totals, refreshed after every import."""
+    con = db.reader(DB_PATH)
+    raw = db.get_meta(con, "stats")
+    return {**(json.loads(raw) if raw else {}), "last_update": db.get_meta(con, "last_complete_update")}
+
+
 @app.post("/refresh", dependencies=[Depends(auth)], status_code=202)
 def refresh():
     if updater.state["running"]:
@@ -169,6 +179,37 @@ def search(domain: str = Query(..., min_length=3, max_length=253),
         "hostnames": sorted(hosts.values(), key=lambda x: x["hostname"]),
         "ranges": [{"cidr": c, "hostnames": sorted(v)} for c, v in sorted(ranges.items())],
     }
+
+
+@app.get("/orgs", dependencies=[Depends(auth), Depends(require_ready)])
+def search_orgs(q: str = Query(..., min_length=3, max_length=100), limit: int = Query(25, ge=1, le=200)):
+    """Fuzzy (case-insensitive substring, trigram) search over certificate organization names.
+
+    Every whitespace-separated word of `q` (at least 3 characters) must occur in the name.
+    """
+    words = [w for w in q.lower().split() if len(w) >= 3]
+    if not words:
+        raise HTTPException(400, "q needs at least one word of 3+ characters")
+    match = " AND ".join('"' + w.replace('"', '""') + '"' for w in words)
+    con = db.reader(DB_PATH)
+    rows = con.execute(
+        "SELECT o.id, o.name, (SELECT COUNT(*) FROM org_hosts h WHERE h.org_id = o.id) "
+        "FROM org_fts f JOIN orgs o ON o.id = f.rowid WHERE org_fts MATCH ? LIMIT 2000", (match,)).fetchall()
+    needle = " ".join(words)
+    # Best first: closest in length / similarity to the query, then the most certificates.
+    rows.sort(key=lambda r: (-SequenceMatcher(None, needle, r[1].lower()).ratio(), -r[2]))
+    return {"query": q, "results": [{"id": i, "name": n, "entries": c} for i, n, c in rows[:limit]]}
+
+
+@app.get("/org/{org_id}", dependencies=[Depends(auth), Depends(require_ready)])
+def org_detail(org_id: int):
+    con = db.reader(DB_PATH)
+    org = con.execute("SELECT name FROM orgs WHERE id=?", (org_id,)).fetchone()
+    if org is None:
+        raise HTTPException(404, "unknown organization")
+    rows = con.execute("SELECT ip, cn FROM org_hosts WHERE org_id=? ORDER BY cn, ip LIMIT ?", (org_id, MAX_LIMIT + 1)).fetchall()
+    return {"id": org_id, "name": org[0], "truncated": len(rows) > MAX_LIMIT,
+            "entries": [{"ip": _ip(ip), "common_name": cn} for ip, cn in rows[:MAX_LIMIT]]}
 
 
 @app.get("/ip/{ip}", dependencies=[Depends(auth), Depends(require_ready)])

@@ -31,6 +31,18 @@ CREATE TABLE IF NOT EXISTS hosts (
 CREATE INDEX IF NOT EXISTS hosts_ip ON hosts (ip);
 CREATE INDEX IF NOT EXISTS hosts_file ON hosts (file_id);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS orgs (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS org_hosts (
+    org_id INTEGER NOT NULL,
+    ip INTEGER NOT NULL,
+    cn TEXT NOT NULL,
+    file_id INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (org_id, ip, cn)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS org_hosts_file ON org_hosts (file_id);
+-- rowid = orgs.id; the trigram tokenizer gives case-insensitive substring matching
+CREATE VIRTUAL TABLE IF NOT EXISTS org_fts USING fts5(name, tokenize='trigram');
 """
 
 

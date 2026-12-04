@@ -14,6 +14,7 @@ import csv
 import datetime as dt
 import logging
 import io
+import json
 import os
 import re
 import shutil
@@ -38,7 +39,7 @@ HOST_RE = re.compile(r"^(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z][a-z0
 csv.field_size_limit(1 << 24)
 _run_lock = threading.Lock()
 # Bump when the parsing rules change: all files are re-imported once (first_seen is preserved).
-PARSER_VERSION = "2"
+PARSER_VERSION = "3"
 MAX_FAILED_RATIO = 0.01  # the dataset counts as ready if at most 1% of files failed
 state = {"running": False, "last_run": None, "last_success": None, "last_error": None,
          "last_summary": None, "progress": None}
@@ -88,7 +89,7 @@ def list_remote(commit: str) -> dict[str, str]:
 
 
 def parse_rows(lines):
-    """Yield (host, ip_int, wildcard) from the CSV lines of one file."""
+    """Return ([(host, ip_int, wildcard)], {(org, ip_int, common_name)}) from the CSV lines of one file."""
     reader = csv.reader(lines)
     header = next(reader, None)
     if not header or header[0].strip().lower() != "ip address":
@@ -96,12 +97,16 @@ def parse_rows(lines):
     # (host, ip) -> wildcard flag. A literal name wins over a wildcard for the same host/IP
     # (e.g. a cert for both "foo.example.com" and "*.foo.example.com"): the host definitely exists.
     found: dict[tuple[str, int], int] = {}
+    orgs: set[tuple[str, int, str]] = set()
     for row in reader:
         if len(row) < 7:
             continue
         ip = db.ip_to_int(row[0].strip())
         if ip is None:
             continue
+        org = " ".join(row[2].split())
+        if org:
+            orgs.add((org, ip, row[1].strip().lower()))
         for name in [row[1]] + row[6].split("|"):
             name = name.strip().lower().rstrip(".")
             wildcard = 0
@@ -111,16 +116,15 @@ def parse_rows(lines):
                 continue
             key = (name, ip)
             found[key] = wildcard if key not in found else min(found[key], wildcard)
-    for (name, ip), wildcard in found.items():
-        yield name, ip, wildcard
+    return [(name, ip, wildcard) for (name, ip), wildcard in found.items()], orgs
 
 
-def read_file(blob_sha: str) -> list[tuple[str, int, int]]:
+def read_file(blob_sha: str):
     env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "HOME": "/tmp"}
     p = subprocess.Popen(["git", "cat-file", "blob", blob_sha], cwd=REPO_DIR, env=env,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
-        rows = list(parse_rows(io.TextIOWrapper(p.stdout, encoding="utf-8", errors="replace", newline="")))
+        rows = parse_rows(io.TextIOWrapper(p.stdout, encoding="utf-8", errors="replace", newline=""))
     finally:
         p.stdout.close()
         err = p.stderr.read().decode(errors="replace")
@@ -133,12 +137,19 @@ def _now() -> str:
     return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
 
 
-def _replace_file(con, name: str, sha: str, rows) -> None:
+def _purge_orphan_orgs(con) -> None:
+    con.execute("DELETE FROM org_fts WHERE rowid IN (SELECT id FROM orgs WHERE NOT EXISTS "
+                "(SELECT 1 FROM org_hosts WHERE org_id = orgs.id))")
+    con.execute("DELETE FROM orgs WHERE NOT EXISTS (SELECT 1 FROM org_hosts WHERE org_id = orgs.id)")
+
+
+def _replace_file(con, name: str, sha: str, parsed) -> None:
     """Merge one file into the DB in a single transaction (readers see old or new, never a mix).
 
     Rows already known keep their first_seen and only get last_seen bumped; rows that
     are no longer in the file are removed.
     """
+    rows, orgs = parsed
     ts = int(time.time())
     with con:
         row = con.execute("SELECT id FROM files WHERE name=?", (name,)).fetchone()
@@ -154,10 +165,40 @@ def _replace_file(con, name: str, sha: str, rows) -> None:
             ((db.reverse_host(h), ip, w, file_id, ts, ts) for h, ip, w in rows),
         )
         con.execute("DELETE FROM hosts WHERE file_id=? AND last_seen != ?", (file_id, ts))
+
+        org_ids: dict[str, int] = {}
+        for org in {o for o, _, _ in orgs}:
+            r = con.execute("SELECT id FROM orgs WHERE name=?", (org,)).fetchone()
+            if r is None:
+                oid = con.execute("INSERT INTO orgs(name) VALUES (?)", (org,)).lastrowid
+                con.execute("INSERT INTO org_fts(rowid, name) VALUES (?, ?)", (oid, org))
+            else:
+                oid = r[0]
+            org_ids[org] = oid
+        con.executemany(
+            "INSERT INTO org_hosts(org_id, ip, cn, file_id, last_seen) VALUES (?, ?, ?, ?, ?) "
+            "ON CONFLICT(org_id, ip, cn) DO UPDATE SET file_id=excluded.file_id, last_seen=excluded.last_seen",
+            ((org_ids[o], ip, cn, file_id, ts) for o, ip, cn in orgs),
+        )
+        con.execute("DELETE FROM org_hosts WHERE file_id=? AND last_seen != ?", (file_id, ts))
+        _purge_orphan_orgs(con)
         con.execute(
             "UPDATE files SET sha=?, rows=(SELECT COUNT(*) FROM hosts WHERE file_id=?), imported_at=? WHERE id=?",
             (sha, file_id, _now(), file_id),
         )
+
+
+def compute_stats(con) -> None:
+    """Dataset totals for the dashboard (full scans, so only computed after an import, never per request)."""
+    stats = {
+        "files": con.execute("SELECT COUNT(*) FROM files").fetchone()[0],
+        "entries": con.execute("SELECT COUNT(*) FROM hosts").fetchone()[0],
+        "hostnames": con.execute("SELECT COUNT(DISTINCT rev_host) FROM hosts").fetchone()[0],
+        "ips": con.execute("SELECT COUNT(DISTINCT ip) FROM hosts").fetchone()[0],
+        "organizations": con.execute("SELECT COUNT(*) FROM orgs").fetchone()[0],
+    }
+    with con:
+        db.set_meta(con, "stats", json.dumps(stats))
 
 
 def run_update(db_path: str) -> dict:
@@ -207,6 +248,8 @@ def run_update(db_path: str) -> dict:
             with con:
                 fid = con.execute("SELECT id FROM files WHERE name=?", (n,)).fetchone()[0]
                 con.execute("DELETE FROM hosts WHERE file_id=?", (fid,))
+                con.execute("DELETE FROM org_hosts WHERE file_id=?", (fid,))
+                _purge_orphan_orgs(con)
                 con.execute("DELETE FROM files WHERE id=?", (fid,))
 
         summary = {"commit": commit[:12], "remote_files": len(remote), "changed": len(todo), "imported": done,
@@ -218,6 +261,8 @@ def run_update(db_path: str) -> dict:
             # "ready" gates the lookup endpoints; set once and kept, later updates swap data in place
             if len(failed) <= len(remote) * MAX_FAILED_RATIO:
                 db.set_meta(con, "ready", "1")
+        if todo or gone or not db.get_meta(con, "stats"):
+            compute_stats(con)
         con.execute("PRAGMA wal_checkpoint(PASSIVE)")
         con.close()
         state.update(last_summary=summary,
