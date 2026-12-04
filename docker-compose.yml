@@ -1,7 +1,7 @@
 services:
   cloud-sni:
     build: .
-    image: cloud-sni-api
+    image: ghcr.io/l4rm4nd/cloud-sni-api:latest
     container_name: cloud-sni-api
     restart: always
     environment:
