@@ -58,7 +58,9 @@ small UI from [`frontend/`](frontend) (bind-mounted read-only, no CDN, strict CS
 DataTables are vendored in [`frontend/vendor/`](frontend/vendor)) at
 **http://127.0.0.1:8081**. It supports domain, IP and organization lookups, subdomain/max-age/limit options and
 pagination. Results are shown in sortable DataTables with global and per-column filters and Copy / Excel
-export buttons; clicking an IP looks it up, clicking an organization lists its IPs. Open it through that URL: a `file://` page is rejected by CORS.
+export buttons; clicking an IP looks it up, clicking an organization lists its IPs. The layout is responsive
+(on phones, table rows become labelled cards with a sort dropdown), has a light/dark/auto theme toggle and
+shows dataset totals from `/stats`; press `/` to focus the search box. Open it through that URL: a `file://` page is rejected by CORS.
 
 - **API token:** optional; set it under *Settings* (kept in the tab's session storage, or in
   localStorage if "Remember token" is ticked). Sent as `Authorization: Bearer`.

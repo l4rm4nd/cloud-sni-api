@@ -47,6 +47,8 @@ services:
       - ./frontend/index.html:/usr/share/nginx/html/index.html:ro
       - ./frontend/app.js:/usr/share/nginx/html/app.js:ro
       - ./frontend/style.css:/usr/share/nginx/html/style.css:ro
+      - ./frontend/theme.js:/usr/share/nginx/html/theme.js:ro
+      - ./frontend/favicon.svg:/usr/share/nginx/html/favicon.svg:ro
       - ./frontend/vendor:/usr/share/nginx/html/vendor:ro
       - ./frontend/default.conf.template:/etc/nginx/templates/default.conf.template:ro
       - ./frontend/nginx.conf:/etc/nginx/nginx.conf:ro

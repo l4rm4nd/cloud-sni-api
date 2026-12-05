@@ -1,9 +1,12 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark" data-bs-theme="dark">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cloud SNI</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <title>Cloud SNI · Certificate host intelligence</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <script src="theme.js"></script>
   <link rel="stylesheet" href="vendor/bootstrap.min.css">
   <link rel="stylesheet" href="vendor/dataTables.bootstrap5.min.css">
   <link rel="stylesheet" href="vendor/buttons.bootstrap5.min.css">
@@ -18,52 +21,93 @@
   <script src="app.js" defer></script>
 </head>
 <body>
-  <header class="top">
-    <div class="brand"><span class="logo">☁</span> Cloud SNI</div>
-    <div class="top-right">
-      <span id="health" class="pill">…</span>
-      <button id="settingsBtn" class="btn ghost" type="button">Settings</button>
+  <header class="topbar">
+    <div class="wrap">
+      <a class="brand" href="./">
+        <span class="brand-mark" data-icon="cloud"></span>
+        <span>Cloud SNI</span>
+        <small>OSINT</small>
+      </a>
+      <div class="nav-actions">
+        <span id="health" class="status" role="status"><span class="dot"></span><span class="label">Checking…</span></span>
+        <a class="icon-btn" href="https://github.com/l4rm4nd/cloud-sni-api" target="_blank" rel="noopener noreferrer" aria-label="GitHub repository" title="GitHub repository" data-icon="github"></a>
+        <button id="themeBtn" class="icon-btn" type="button" aria-label="Toggle theme" title="Theme"></button>
+        <button id="settingsBtn" class="icon-btn" type="button" aria-label="Settings" title="Settings" data-icon="settings"></button>
+      </div>
     </div>
   </header>
 
-  <main>
+  <main class="wrap">
     <section class="hero">
-      <h1>Find hosts behind cloud certificates</h1>
-      <p>Look up hostnames and IPs seen in TLS certificates for a domain, reverse-lookup an IPv4 address, or search certificate organizations.</p>
-      <form id="form" class="search" autocomplete="off">
-        <div class="seg" role="tablist">
-          <button type="button" class="active" data-mode="domain">Domain</button>
-          <button type="button" data-mode="ip">IP</button>
-          <button type="button" data-mode="org">Organization</button>
-        </div>
-        <input id="q" type="text" placeholder="example.com" required spellcheck="false" autofocus>
-        <button class="btn primary" type="submit">Search</button>
-      </form>
-      <div id="opts" class="opts">
-        <label class="check"><input id="subs" type="checkbox" checked> Include subdomains</label>
-        <label>Max age (days) <input id="age" type="number" min="1" placeholder="any"></label>
-        <label>Limit <input id="limit" type="number" min="1" value="1000"></label>
+      <div class="intro">
+        <div class="eyebrow"><b>Recon</b> Hosts &amp; IPs from cloud TLS certificates</div>
+        <h1>Find what runs <span>behind the cloud</span></h1>
+        <p>Search hostnames seen in TLS certificates across cloud ranges, reverse-lookup an IPv4 address, or explore certificate organizations.</p>
       </div>
+
+      <form id="form" class="search-card" autocomplete="off">
+        <div class="tabs" role="tablist" aria-label="Search type">
+          <button type="button" role="tab" class="active" aria-selected="true" data-mode="domain"><span data-icon="globe"></span>Domain</button>
+          <button type="button" role="tab" aria-selected="false" data-mode="ip"><span data-icon="server"></span>IP</button>
+          <button type="button" role="tab" aria-selected="false" data-mode="org"><span data-icon="building"></span>Organization</button>
+        </div>
+        <div class="search-row">
+          <label class="input-wrap">
+            <span data-icon="search"></span>
+            <input id="q" type="text" placeholder="example.com" required spellcheck="false" autocapitalize="off" autocorrect="off" enterkeyhint="search" aria-label="Search query">
+            <kbd class="kbd">/</kbd>
+          </label>
+          <button id="go" class="button primary lg" type="submit"><span data-icon="search"></span><span>Search</span></button>
+        </div>
+        <div id="opts" class="opts">
+          <label class="switch"><input id="subs" type="checkbox" checked><span class="track"></span>Include subdomains</label>
+          <div class="opt-fields">
+            <label class="opt"><span class="opt-label">Max age</span>
+              <span class="opt-input"><input id="age" type="number" min="1" placeholder="any" inputmode="numeric"><em>days</em></span>
+            </label>
+            <label class="opt"><span class="opt-label">Limit</span>
+              <span class="opt-input"><input id="limit" type="number" min="1" value="1000" inputmode="numeric"><em>rows</em></span>
+            </label>
+          </div>
+        </div>
+      </form>
     </section>
 
-    <section id="dbstats" class="stats dbstats" hidden></section>
-    <div id="msg" class="msg" hidden></div>
-    <section id="results" hidden></section>
+    <section id="overview" class="overview" hidden>
+      <div class="section-label">Dataset overview</div>
+      <div id="dbstats" class="kpis"></div>
+    </section>
+
+    <div id="msg" class="notice" role="alert" hidden></div>
+    <section id="results" aria-live="polite" hidden></section>
   </main>
 
-  <dialog id="settings">
+  <footer class="foot">
+    <div class="wrap">
+      <span>by LRVT</span>
+      <a class="foot-link" href="https://github.com/l4rm4nd/cloud-sni-api" target="_blank" rel="noopener noreferrer" data-icon="github">l4rm4nd/cloud-sni-api</a>
+    </div>
+  </footer>
+
+  <dialog id="settings" class="sheet">
     <form method="dialog">
-      <h2>Settings</h2>
-      <label class="field">API URL
-        <input id="apiUrl" type="text" placeholder="/api or https://host:9876" spellcheck="false">
-      </label>
-      <label class="field">API token <small>(optional)</small>
-        <input id="token" type="password" placeholder="Bearer token / API key" spellcheck="false">
-      </label>
-      <label class="check"><input id="remember" type="checkbox"> Remember token in this browser</label>
-      <div class="actions">
-        <button class="btn ghost" value="cancel">Cancel</button>
-        <button id="save" class="btn primary" value="save">Save</button>
+      <div class="sheet-head">
+        <h2>Settings</h2>
+        <button class="icon-btn" value="cancel" aria-label="Close" data-icon="x"></button>
+      </div>
+      <div class="sheet-body">
+        <label class="field"><span>API URL</span>
+          <input id="apiUrl" type="text" placeholder="/api or https://host:9876" spellcheck="false" autocapitalize="off">
+          <small class="hint">Leave empty to use the server default.</small>
+        </label>
+        <label class="field"><span>API token <small>(optional)</small></span>
+          <input id="token" type="password" placeholder="Bearer token / API key" spellcheck="false" autocomplete="off">
+        </label>
+        <label class="switch"><input id="remember" type="checkbox"><span class="track"></span>Remember token in this browser</label>
+      </div>
+      <div class="sheet-foot">
+        <button class="button" value="cancel">Cancel</button>
+        <button id="save" class="button primary" value="save">Save changes</button>
       </div>
     </form>
   </dialog>
