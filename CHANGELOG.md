@@ -1,3 +1,10 @@
+## [0.3.1](https://github.com/l4rm4nd/cloud-sni-api/compare/v0.3.0...v0.3.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* better ui ([5671a2d](https://github.com/l4rm4nd/cloud-sni-api/commit/5671a2d3d6316050469c1d052f33c428fd6e6d59))
+
 ## [0.3.0](https://github.com/l4rm4nd/cloud-sni-api/compare/v0.2.0...v0.3.0) (2026-12-04)
 
 
