@@ -1,3 +1,10 @@
+## [0.7.1](https://github.com/l4rm4nd/cloud-sni-api/compare/v0.7.0...v0.7.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* semgrep errors ([fe0be57](https://github.com/l4rm4nd/cloud-sni-api/commit/fe0be57afa74b5c67ca8b418e5f49c46949ef616))
+
 ## [0.7.0](https://github.com/l4rm4nd/cloud-sni-api/compare/v0.6.0...v0.7.0) (2026-12-09)
 
 
@@ -25,11 +32,4 @@
 ### Features
 
 * fetch and parse kaeferjaeger sni files ([8d678d8](https://github.com/l4rm4nd/cloud-sni-api/commit/8d678d80bf5abcf075fd5f6d8e322e82a466039d))
-
-## [0.3.1](https://github.com/l4rm4nd/cloud-sni-api/compare/v0.3.0...v0.3.1) (2026-12-05)
-
-
-### Bug Fixes
-
-* better ui ([5671a2d](https://github.com/l4rm4nd/cloud-sni-api/commit/5671a2d3d6316050469c1d052f33c428fd6e6d59))
 
