@@ -79,7 +79,7 @@ shows dataset totals from `/stats`; press `/` to focus the search box. Open it t
 | Variable | Default | Description |
 |---|---|---|
 | `API_KEY` | *(empty = no auth)* | Shared secret, sent as `X-API-Key` or `Authorization: Bearer`. |
-| `UPDATE_INTERVAL_HOURS` | `12` | Update check interval. Upstream publishes weekly (Thursdays ~02:00 UTC), so `24` is plenty. |
+| `UPDATE_INTERVAL_HOURS` | `12` | Update check interval. kaeferjaeger refreshes daily, trickest weekly (Thursdays ~02:00 UTC); both are checked every run and unchanged sources cost almost nothing, so `12`–`24` is right. |
 | `SHARED_SUFFIXES_EXTRA` | *(empty)* | Extra comma-separated multi-tenant suffixes to flag (see below). |
 | `MAX_RESULTS` | `5000` | Hard cap for results per request. |
 | `CORS_ORIGINS` | *(empty = CORS off)* | Comma-separated browser origins allowed to call the API (GET only). |
@@ -87,6 +87,8 @@ shows dataset totals from `/stats`; press `/` to focus the search box. Open it t
 | `REPO_DIR` | `/data/repo` | Location of the git mirror. |
 | `TRICKEST_REPO_URL` / `TRICKEST_BRANCH` / `TRICKEST_DIR` | trickest/cloud / `main` / `ssl` | Upstream source. |
 | `GIT_TIMEOUT` | `1800` | Seconds before a git operation is aborted. |
+| `KJ_PROVIDERS` | `amazon,digitalocean,google,microsoft,oracle` | kaeferjaeger.gay SNI scans (`<provider>/ipv4_merged_sni.txt`) imported after each update; empty disables. They total ~1.8 GB and grow the DB by roughly 3x that, so plan ~6 GB of disk. Files are streamed in batches and skipped via ETag/Last-Modified when unchanged. |
+| `KJ_BASE_URL` / `KJ_BATCH_LINES` | `https://kaeferjaeger.gay/sni-ip-ranges` / `200000` | Source base URL and import batch size (memory vs. commit frequency). |
 | `DISABLE_UPDATER` | - | Set to `1` to serve only (no background updates). |
 
 Run a single worker (the default): the updater thread lives in the API process and SQLite has one writer.

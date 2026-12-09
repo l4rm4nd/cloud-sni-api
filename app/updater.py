@@ -22,7 +22,7 @@ import subprocess
 import threading
 import time
 
-from . import db
+from . import db, kaeferjaeger
 
 log = logging.getLogger("updater")
 
@@ -215,9 +215,10 @@ def run_update(db_path: str) -> dict:
             with con:
                 con.execute("UPDATE files SET sha=''")
                 db.set_meta(con, "parser_version", PARSER_VERSION)
-        known = dict(con.execute("SELECT name, sha FROM files"))
+        known = {n: s for n, s in con.execute("SELECT name, sha FROM files") if not n.startswith(kaeferjaeger.NAME_PREFIX)}
         todo = [n for n, sha in remote.items() if known.get(n) != sha]
-        gone = [n for n in known if n not in remote]
+        kj_names = set(kaeferjaeger.source_names())
+        gone = [n for n in known if n not in remote and n not in kj_names]
         if known and len(gone) > len(known) * MAX_PURGE_RATIO:
             raise RuntimeError(f"{len(gone)}/{len(known)} files vanished upstream, refusing to purge")
 
@@ -252,8 +253,17 @@ def run_update(db_path: str) -> dict:
                 _purge_orphan_orgs(con)
                 con.execute("DELETE FROM files WHERE id=?", (fid,))
 
+        kj_results = []
+        for provider in kaeferjaeger.PROVIDERS:
+            state["progress"] = {"kaeferjaeger": provider}
+            try:
+                kj_results.append(kaeferjaeger.import_provider(con, provider, HOST_RE, _now()))
+            except Exception as e:  # noqa: BLE001
+                log.error("failed kaeferjaeger/%s: %s", provider, e)
+                failed.append(kaeferjaeger.NAME_PREFIX + provider)
+
         summary = {"commit": commit[:12], "remote_files": len(remote), "changed": len(todo), "imported": done,
-                   "removed": len(gone), "failed": failed[:20], "failed_count": len(failed)}
+                   "removed": len(gone), "failed": failed[:20], "failed_count": len(failed), "kaeferjaeger": kj_results}
         with con:
             db.set_meta(con, "last_update", _now())
             if not failed:
@@ -261,7 +271,7 @@ def run_update(db_path: str) -> dict:
             # "ready" gates the lookup endpoints; set once and kept, later updates swap data in place
             if len(failed) <= len(remote) * MAX_FAILED_RATIO:
                 db.set_meta(con, "ready", "1")
-        if todo or gone or not db.get_meta(con, "stats"):
+        if todo or gone or any(not r.get("unchanged") for r in kj_results) or not db.get_meta(con, "stats"):
             compute_stats(con)
         con.execute("PRAGMA wal_checkpoint(PASSIVE)")
         con.close()
