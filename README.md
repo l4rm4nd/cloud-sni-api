@@ -9,6 +9,9 @@ local SQLite database and lets you ask: *"which hostnames in cloud IP space belo
 `example.com`, and on which IPs / ranges?"* - useful for finding subdomains that never show up in DNS-based
 enumeration.
 
+It additionally imports the daily SNI scans of [kaeferjaeger.gay](https://kaeferjaeger.gay/?dir=sni-ip-ranges)
+(AWS, DigitalOcean, Google, Microsoft, Oracle), which carry hostnames only (no organizations).
+
 <img width="1148" height="551" alt="image" src="https://github.com/user-attachments/assets/805ac5d3-aec9-45a4-a053-548fa2af0d49" />
 
 
@@ -27,6 +30,14 @@ A broken mirror is detected and re-cloned automatically.
 **Parsing.** For every row the certificate common name and all subject alternative DNS names are
 indexed together with the scanned IPv4 address. A leading `*.` is stripped and remembered as a
 `wildcard` flag; IP-literals and names without a dot are dropped.
+
+**kaeferjaeger.** After the trickest step each run downloads `<provider>/ipv4_merged_sni.txt`
+(lines like `1.2.3.4:443 -- [a.example.com *.example.com]`) and streams it into the same tables in
+batches. A conditional GET (ETag / Last-Modified) skips a file the server hasn't changed, but the files
+are regenerated daily as complete ~1.8 GB downloads, so expect a 30-45 min background import per day. A host/IP pair
+already known from trickest is updated and re-assigned to the newest source; pairs missing from a
+new file are purged, unless the download was truncated or the file shrank below half. The first
+run adds roughly 6 GB to the database. The API keeps serving during imports.
 
 **Storage.** SQLite with one `WITHOUT ROWID` table keyed by `(rev_host, ip)`, where `rev_host` is
 the hostname with reversed labels (`www.example.com` -> `com.example.www`). A domain and all its
@@ -47,7 +58,7 @@ subdomains are therefore one contiguous key range, answered by a single B-tree r
 ```bash
 export CLOUD_SNI_API_KEY=$(openssl rand -hex 32)
 docker compose up -d --build
-docker logs -f cloud-sni-api     # first import: ~7 min, 3,210 files
+docker logs -f cloud-sni-api     # first import: ~7 min for trickest (3,210 files), then ~30 min for kaeferjaeger
 ```
 
 `docker-compose.yml` in this repo publishes the API on `127.0.0.1:9876` and stores data in the
