@@ -68,23 +68,20 @@ runs as unprivileged uid 10001.
 
 ## Web UI
 
-The compose file also starts a hardened `nginx:alpine` container (`cloud-sni-frontend`) that serves a
-small UI from [`frontend/`](frontend) (bind-mounted read-only, no CDN, strict CSP; Bootstrap 5, jQuery and
-DataTables are vendored in [`frontend/vendor/`](frontend/vendor)) at
+The same container also serves a small web UI from [`frontend/`](frontend) (no CDN, strict CSP; Bootstrap 5,
+jQuery and DataTables are vendored in [`frontend/vendor/`](frontend/vendor)) on port 8081 at
 **http://127.0.0.1:8081**. It supports domain, IP and organization lookups, subdomain/max-age/limit options and
 pagination. Results are shown in sortable DataTables with global and per-column filters and Copy / Excel
 export buttons; clicking an IP looks it up, clicking an organization lists its IPs. The layout is responsive
 (on phones, table rows become labelled cards with a sort dropdown), has a light/dark/auto theme toggle and
-shows dataset totals from `/stats`; press `/` to focus the search box. Open it through that URL: a `file://` page is rejected by CORS.
+shows dataset totals from `/stats`; press `/` to focus the search box.
 
-- **API token:** optional; set it under *Settings* (kept in the tab's session storage, or in
-  localStorage if "Remember token" is ticked). Sent as `Authorization: Bearer`.
-- **API URL:** the browser calls `http://127.0.0.1:9876` by default. Change it with
-  `FRONTEND_API_URL` (or per browser under *Settings*).
-- **CORS:** because the UI calls the API cross-origin, the API allows the origins in `CORS_ORIGINS`
-  (default `http://127.0.0.1:8081,http://localhost:8081`). Add your UI origin there if you serve it elsewhere.
-- **Same-origin alternative:** `FRONTEND_API_URL=/api` makes nginx proxy `/api/` to
-  `FRONTEND_API_UPSTREAM` (default `http://cloud-sni:8080`), so no CORS is needed. The proxy only passes GET/HEAD.
+- **API key is server-side:** the browser only talks to the UI server, which forwards GET requests for
+  `/search`, `/orgs`, `/org/{id}`, `/ip/{ip}`, `/stats` and `/health` to the API on loopback and adds `API_KEY`.
+  The key never reaches the browser, and no CORS setup is needed.
+- **No login:** anyone who can reach port 8081 can run lookups. Compose publishes it on `127.0.0.1` only;
+  to expose it, put a reverse proxy with authentication in front of it.
+- **Settings:** `WEB_PORT` (default `8081`) changes the port, `WEB_ENABLED=0` turns the UI off.
 
 ## Configuration
 
@@ -94,6 +91,7 @@ shows dataset totals from `/stats`; press `/` to focus the search box. Open it t
 | `UPDATE_INTERVAL_HOURS` | `12` | Update check interval. kaeferjaeger refreshes daily, trickest weekly (Thursdays ~02:00 UTC); both are checked every run and unchanged sources cost almost nothing, so `12`–`24` is right. |
 | `SHARED_SUFFIXES_EXTRA` | *(empty)* | Extra comma-separated multi-tenant suffixes to flag (see below). |
 | `MAX_RESULTS` | `5000` | Hard cap for results per request. |
+| `WEB_PORT` / `WEB_ENABLED` | `8081` / `1` | Built-in web UI port; `WEB_ENABLED=0` disables it. |
 | `CORS_ORIGINS` | *(empty = CORS off)* | Comma-separated browser origins allowed to call the API (GET only). |
 | `DB_PATH` | `/data/cloud-sni.db` | SQLite file. |
 | `REPO_DIR` | `/data/repo` | Location of the git mirror. |

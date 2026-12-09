@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
-from . import db, updater
+from . import db, updater, web
 from .shared_suffixes import shared_info
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -31,6 +31,7 @@ async def lifespan(_: FastAPI):
     db.connect(DB_PATH).close()  # make sure the schema exists before readers open
     if os.getenv("DISABLE_UPDATER") != "1":
         threading.Thread(target=updater.scheduler, args=(DB_PATH, INTERVAL_HOURS), daemon=True).start()
+    web.start(API_KEY)
     yield
 
 

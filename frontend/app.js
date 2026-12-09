@@ -1,14 +1,13 @@
 (() => {
   const $ = (id) => document.getElementById(id);
-  const cfgUrl = (window.CONFIG && window.CONFIG.apiUrl) || "http://127.0.0.1:9876";
   const mobile = window.matchMedia("(max-width: 640px)");
   let mode = "domain";
   let last = null; // pagination state of the last domain search
   let hostsTable = null;
   let hostTotal = 0;
 
-  const getUrl = () => (localStorage.getItem("apiUrl") || cfgUrl).replace(/\/+$/, "");
-  const getToken = () => sessionStorage.getItem("token") || localStorage.getItem("token") || "";
+  // Same-origin proxy: the server adds the API key, the browser never sees it
+  const API_BASE = "/api";
 
   // Static, trusted SVG markup only (never mixed with API data)
   const ICONS = {
@@ -54,10 +53,7 @@
   }
 
   async function api(path) {
-    const headers = {};
-    const t = getToken();
-    if (t) headers["Authorization"] = "Bearer " + t;
-    const r = await fetch(getUrl() + path, { headers });
+    const r = await fetch(API_BASE + path);
     let body = null;
     try { body = await r.json(); } catch (_) { /* non-JSON */ }
     if (!r.ok) {
@@ -289,7 +285,7 @@
       if (!more) setResults(false);
       if (e.status === 401) msg("Unauthorized: set a valid API token in Settings.", "err");
       else if (e.status === 503) msg("Initial import still in progress, try again shortly.", "warn");
-      else msg(e.message === "Failed to fetch" ? "Cannot reach the API at " + getUrl() : e.message, "err");
+      else msg(e.message === "Failed to fetch" ? "Cannot reach the server" : e.message, "err");
     } finally {
       btn.disabled = false;
       btn.classList.remove("loading");
@@ -355,25 +351,7 @@
   $("form").addEventListener("submit", (e) => { e.preventDefault(); run(false); });
   document.addEventListener("keydown", (e) => {
     const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
-    if (e.key === "/" && !typing && !$("settings").open) { e.preventDefault(); $("q").focus(); $("q").select(); }
-  });
-  $("settingsBtn").addEventListener("click", () => {
-    $("apiUrl").value = localStorage.getItem("apiUrl") || "";
-    $("apiUrl").placeholder = cfgUrl;
-    $("token").value = getToken();
-    $("remember").checked = !!localStorage.getItem("token");
-    $("settings").showModal();
-  });
-  $("settings").addEventListener("close", () => {
-    if ($("settings").returnValue !== "save") return;
-    const u = $("apiUrl").value.trim();
-    if (u) localStorage.setItem("apiUrl", u); else localStorage.removeItem("apiUrl");
-    const t = $("token").value.trim();
-    sessionStorage.removeItem("token");
-    localStorage.removeItem("token");
-    if (t) ($("remember").checked ? localStorage : sessionStorage).setItem("token", t);
-    health();
-    loadStats();
+    if (e.key === "/" && !typing) { e.preventDefault(); $("q").focus(); $("q").select(); }
   });
   if (!mobile.matches) $("q").focus();
   health();

@@ -11,7 +11,6 @@
   <link rel="stylesheet" href="vendor/dataTables.bootstrap5.min.css">
   <link rel="stylesheet" href="vendor/buttons.bootstrap5.min.css">
   <link rel="stylesheet" href="style.css">
-  <script src="config.js"></script>
   <script src="vendor/jquery.min.js" defer></script>
   <script src="vendor/jszip.min.js" defer></script>
   <script src="vendor/dataTables.min.js" defer></script>
@@ -32,7 +31,6 @@
         <span id="health" class="status" role="status"><span class="dot"></span><span class="label">Checking…</span></span>
         <a class="icon-btn" href="https://github.com/l4rm4nd/cloud-sni-api" target="_blank" rel="noopener noreferrer" aria-label="GitHub repository" title="GitHub repository" data-icon="github"></a>
         <button id="themeBtn" class="icon-btn" type="button" aria-label="Toggle theme" title="Theme"></button>
-        <button id="settingsBtn" class="icon-btn" type="button" aria-label="Settings" title="Settings" data-icon="settings"></button>
       </div>
     </div>
   </header>
@@ -89,27 +87,5 @@
     </div>
   </footer>
 
-  <dialog id="settings" class="sheet">
-    <form method="dialog">
-      <div class="sheet-head">
-        <h2>Settings</h2>
-        <button class="icon-btn" value="cancel" aria-label="Close" data-icon="x"></button>
-      </div>
-      <div class="sheet-body">
-        <label class="field"><span>API URL</span>
-          <input id="apiUrl" type="text" placeholder="/api or https://host:9876" spellcheck="false" autocapitalize="off">
-          <small class="hint">Leave empty to use the server default.</small>
-        </label>
-        <label class="field"><span>API token <small>(optional)</small></span>
-          <input id="token" type="password" placeholder="Bearer token / API key" spellcheck="false" autocomplete="off">
-        </label>
-        <label class="switch"><input id="remember" type="checkbox"><span class="track"></span>Remember token in this browser</label>
-      </div>
-      <div class="sheet-foot">
-        <button class="button" value="cancel">Cancel</button>
-        <button id="save" class="button primary" value="save">Save changes</button>
-      </div>
-    </form>
-  </dialog>
 </body>
 </html>
