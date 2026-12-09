@@ -68,8 +68,12 @@ def _flush(con, file_id: int, ts: int, batch: dict) -> None:
         )
 
 
-def import_provider(con, provider: str, host_re, now_iso: str) -> dict:
-    """Download and merge one provider file; returns a small summary dict."""
+def import_provider(con, provider: str, host_re, now_iso: str, progress: dict | None = None) -> dict:
+    """Download and merge one provider file; returns a small summary dict.
+
+    `progress` is a dict updated in place with "status" and "percent" for status reporting.
+    """
+    progress = progress if progress is not None else {}
     name = NAME_PREFIX + provider
     url = f"{BASE_URL}/{provider}/ipv4_merged_sni.txt"
     row = con.execute("SELECT id, sha, rows FROM files WHERE name=?", (name,)).fetchone()
@@ -86,12 +90,14 @@ def import_provider(con, provider: str, host_re, now_iso: str) -> dict:
         resp = urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=HTTP_TIMEOUT)
     except urllib.error.HTTPError as e:
         if e.code == 304:
+            progress.update(status="unchanged", percent=100)
             return {"provider": provider, "unchanged": True}
         raise
 
     with resp:
         validator = f"{resp.headers.get('ETag', '')}|{resp.headers.get('Last-Modified', '')}"
         expected = int(resp.headers.get("Content-Length") or 0)
+        progress.update(status="importing", percent=0)
         if row:
             file_id = row[0]
         else:
@@ -109,6 +115,8 @@ def import_provider(con, provider: str, host_re, now_iso: str) -> dict:
             if lines % BATCH_LINES == 0:
                 _flush(con, file_id, ts, batch)
                 batch.clear()
+                if expected:
+                    progress["percent"] = min(99.0, round(received * 100 / expected, 1))
         _flush(con, file_id, ts, batch)
 
     if expected and received != expected:
@@ -121,4 +129,5 @@ def import_provider(con, provider: str, host_re, now_iso: str) -> dict:
             raise RuntimeError(f"{name}: only {new_rows} rows vs {old_rows} before, refusing to purge")
         con.execute("DELETE FROM hosts WHERE file_id=? AND last_seen != ?", (file_id, ts))
         con.execute("UPDATE files SET sha=?, rows=?, imported_at=? WHERE id=?", (validator, new_rows, now_iso, file_id))
+    progress.update(status="done", percent=100)
     return {"provider": provider, "lines": lines, "rows": new_rows}

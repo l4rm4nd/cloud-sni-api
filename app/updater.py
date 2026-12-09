@@ -254,11 +254,14 @@ def run_update(db_path: str) -> dict:
                 con.execute("DELETE FROM files WHERE id=?", (fid,))
 
         kj_results = []
+        kj = {p: {"status": "pending", "percent": 0} for p in kaeferjaeger.PROVIDERS}
+        state["progress"] = {"kaeferjaeger": kj, "percent": 0}
         for provider in kaeferjaeger.PROVIDERS:
-            state["progress"] = {"kaeferjaeger": provider}
             try:
-                kj_results.append(kaeferjaeger.import_provider(con, provider, HOST_RE, _now()))
+                kj_results.append(kaeferjaeger.import_provider(con, provider, HOST_RE, _now(), kj[provider]))
+                state["progress"]["percent"] = round(sum(v["percent"] for v in kj.values()) / len(kj), 1)
             except Exception as e:  # noqa: BLE001
+                kj[provider]["status"] = "failed"
                 log.error("failed kaeferjaeger/%s: %s", provider, e)
                 failed.append(kaeferjaeger.NAME_PREFIX + provider)
 

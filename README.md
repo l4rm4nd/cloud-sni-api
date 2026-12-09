@@ -37,7 +37,8 @@ batches. A conditional GET (ETag / Last-Modified) skips a file the server hasn't
 are regenerated daily as complete ~1.8 GB downloads, so expect a 30-45 min background import per day. A host/IP pair
 already known from trickest is updated and re-assigned to the newest source; pairs missing from a
 new file are purged, unless the download was truncated or the file shrank below half. The first
-run adds roughly 6 GB to the database. The API keeps serving during imports.
+run adds roughly 6 GB to the database. The API keeps serving during imports; `GET /status` shows
+`updater.progress` with an overall `percent` and a `status`/`percent` (bytes downloaded) per provider.
 
 **Storage.** SQLite with one `WITHOUT ROWID` table keyed by `(rev_host, ip)`, where `rev_host` is
 the hostname with reversed labels (`www.example.com` -> `com.example.www`). A domain and all its
