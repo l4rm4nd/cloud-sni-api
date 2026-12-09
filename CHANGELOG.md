@@ -1,3 +1,10 @@
+## [0.6.0](https://github.com/l4rm4nd/cloud-sni-api/compare/v0.5.0...v0.6.0) (2026-12-09)
+
+
+### Features
+
+* built-in web ui ([3944cd2](https://github.com/l4rm4nd/cloud-sni-api/commit/3944cd2115f870a13e4af76245907883ca8d67a8))
+
 ## [0.5.0](https://github.com/l4rm4nd/cloud-sni-api/compare/v0.4.0...v0.5.0) (2026-12-09)
 
 
@@ -26,11 +33,4 @@
 
 * **api:** add fuzzy organization search and dataset stats ([0780a24](https://github.com/l4rm4nd/cloud-sni-api/commit/0780a24c1312b716e0ca90b857df55f02eb8ac9c))
 * **frontend:** show results in DataTables with stats and organization tab ([3db2865](https://github.com/l4rm4nd/cloud-sni-api/commit/3db28650fa03c8c06df64d50ab384f706c4196bc))
-
-## [0.2.0](https://github.com/l4rm4nd/cloud-sni-api/compare/v0.1.0...v0.2.0) (2026-12-04)
-
-
-### Features
-
-* add simple dashboard ([faaaece](https://github.com/l4rm4nd/cloud-sni-api/commit/faaaece1e956c3579ee3c37285440040853d0d3b))
 
