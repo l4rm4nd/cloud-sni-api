@@ -9,6 +9,8 @@ services:
       UPDATE_INTERVAL_HOURS: ${UPDATE_INTERVAL_HOURS:-24}
       SHARED_SUFFIXES_EXTRA: ${SHARED_SUFFIXES_EXTRA:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-}
+      DB_CACHE_MB: 512
+      SQLITE_TMPDIR: /data/tmp
     volumes:
       # Named volume inherits the image's /data ownership (container runs as uid 10001)
       - cloud-sni-data:/data
