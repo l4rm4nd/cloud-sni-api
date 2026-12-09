@@ -143,11 +143,13 @@ def _purge_orphan_orgs(con) -> None:
     con.execute("DELETE FROM orgs WHERE NOT EXISTS (SELECT 1 FROM org_hosts WHERE org_id = orgs.id)")
 
 
-def _replace_file(con, name: str, sha: str, parsed) -> None:
+def _replace_file(con, name: str, sha: str, parsed, bulk: bool = False) -> None:
     """Merge one file into the DB in a single transaction (readers see old or new, never a mix).
 
     Rows already known keep their first_seen and only get last_seen bumped; rows that
-    are no longer in the file are removed.
+    are no longer in the file are removed. In `bulk` mode (first import, hosts started empty,
+    no secondary indexes) there is nothing stale to remove and the row count is filled in later.
+    Orphaned orgs are purged once per run by the caller.
     """
     rows, orgs = parsed
     ts = int(time.time())
@@ -158,13 +160,15 @@ def _replace_file(con, name: str, sha: str, parsed) -> None:
         else:
             file_id = con.execute("INSERT INTO files(name, sha, imported_at) VALUES (?, '', ?)", (name, _now())).lastrowid
         # A host/ip pair that moved between files is taken over by the newest file.
+        # Primary-key order keeps the B-tree writes local instead of random.
         con.executemany(
             "INSERT INTO hosts(rev_host, ip, wildcard, file_id, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(rev_host, ip) DO UPDATE SET wildcard=excluded.wildcard, "
             "file_id=excluded.file_id, last_seen=excluded.last_seen",
-            ((db.reverse_host(h), ip, w, file_id, ts, ts) for h, ip, w in rows),
+            ((rev, ip, w, file_id, ts, ts) for rev, ip, w in sorted((db.reverse_host(h), ip, w) for h, ip, w in rows)),
         )
-        con.execute("DELETE FROM hosts WHERE file_id=? AND last_seen != ?", (file_id, ts))
+        if not bulk:
+            con.execute("DELETE FROM hosts WHERE file_id=? AND last_seen != ?", (file_id, ts))
 
         org_ids: dict[str, int] = {}
         for org in {o for o, _, _ in orgs}:
@@ -181,11 +185,13 @@ def _replace_file(con, name: str, sha: str, parsed) -> None:
             ((org_ids[o], ip, cn, file_id, ts) for o, ip, cn in orgs),
         )
         con.execute("DELETE FROM org_hosts WHERE file_id=? AND last_seen != ?", (file_id, ts))
-        _purge_orphan_orgs(con)
-        con.execute(
-            "UPDATE files SET sha=?, rows=(SELECT COUNT(*) FROM hosts WHERE file_id=?), imported_at=? WHERE id=?",
-            (sha, file_id, _now(), file_id),
-        )
+        if bulk:
+            con.execute("UPDATE files SET sha=?, imported_at=? WHERE id=?", (sha, _now(), file_id))
+        else:
+            con.execute(
+                "UPDATE files SET sha=?, rows=(SELECT COUNT(*) FROM hosts WHERE file_id=?), imported_at=? WHERE id=?",
+                (sha, file_id, _now(), file_id),
+            )
 
 
 def compute_stats(con) -> None:
@@ -232,6 +238,14 @@ def run_update(db_path: str) -> dict:
             except Exception as e:  # noqa: BLE001
                 return n, None, e
 
+        # First import into an empty table: maintaining the secondary indexes row by row means
+        # random I/O across GBs, so load without them and build each one with a single sort.
+        # An interrupted bulk import (flag still set) simply continues in bulk mode.
+        bulk = not db.has_hosts(con) or db.get_meta(con, "bulk_import") == "1"
+        if bulk:
+            log.info("first import: bulk mode, secondary indexes are built at the end")
+            db.drop_host_indexes(con)
+        kj_results = []
         for n in todo:
             try:
                 rows = read_file(remote[n])
@@ -239,7 +253,7 @@ def run_update(db_path: str) -> dict:
                 log.error("failed %s: %s", n, e)
                 failed.append(n)
                 continue
-            _replace_file(con, n, remote[n], rows)
+            _replace_file(con, n, remote[n], rows, bulk)
             done += 1
             state["progress"]["done"] = done
             if done % 200 == 0:
@@ -250,20 +264,29 @@ def run_update(db_path: str) -> dict:
                 fid = con.execute("SELECT id FROM files WHERE name=?", (n,)).fetchone()[0]
                 con.execute("DELETE FROM hosts WHERE file_id=?", (fid,))
                 con.execute("DELETE FROM org_hosts WHERE file_id=?", (fid,))
-                _purge_orphan_orgs(con)
                 con.execute("DELETE FROM files WHERE id=?", (fid,))
+        with con:
+            _purge_orphan_orgs(con)
 
-        kj_results = []
         kj = {p: {"status": "pending", "percent": 0} for p in kaeferjaeger.PROVIDERS}
         state["progress"] = {"kaeferjaeger": kj, "percent": 0}
         for provider in kaeferjaeger.PROVIDERS:
             try:
-                kj_results.append(kaeferjaeger.import_provider(con, provider, HOST_RE, _now(), kj[provider]))
+                kj_results.append(kaeferjaeger.import_provider(con, provider, HOST_RE, _now(), kj[provider], bulk))
                 state["progress"]["percent"] = round(sum(v["percent"] for v in kj.values()) / len(kj), 1)
             except Exception as e:  # noqa: BLE001
                 kj[provider]["status"] = "failed"
                 log.error("failed kaeferjaeger/%s: %s", provider, e)
                 failed.append(kaeferjaeger.NAME_PREFIX + provider)
+
+        if bulk:
+            state["progress"] = {"phase": "building indexes"}
+            log.info("building indexes")
+            db.create_host_indexes(con)
+            counts = dict(con.execute("SELECT name, rows FROM files"))
+            for r in kj_results:
+                if not r.get("unchanged"):
+                    r["rows"] = counts.get(kaeferjaeger.NAME_PREFIX + r["provider"])
 
         summary = {"commit": commit[:12], "remote_files": len(remote), "changed": len(todo), "imported": done,
                    "removed": len(gone), "failed": failed[:20], "failed_count": len(failed), "kaeferjaeger": kj_results}

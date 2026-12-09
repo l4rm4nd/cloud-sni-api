@@ -46,6 +46,12 @@ subdomains are therefore one contiguous key range, answered by a single B-tree r
 `LIKE`, no full-text index). A second index serves reverse IP lookups. Expect ~21M rows and
 ~3 GB on disk.
 
+**First import.** Into an empty database the secondary indexes are dropped, all sources are loaded
+in primary-key order, and the indexes are then built once (`updater.progress.phase` = `building indexes`).
+This avoids random I/O across a multi-GB B-tree, which otherwise makes the first import take hours on
+VPS / network-backed disks. If the container restarts meanwhile, the next run resumes in this mode.
+Lookups return `503` until it is done, so the missing indexes are never visible.
+
 **Safe updates.**
 - Each changed file is merged in one transaction; readers (WAL) see the old or the new state, never a mix.
 - Unchanged entries keep their `first_seen`, only `last_seen` moves forward; entries that disappear upstream are removed.
@@ -94,6 +100,8 @@ shows dataset totals from `/stats`; press `/` to focus the search box.
 | `WEB_PORT` / `WEB_ENABLED` | `8081` / `1` | Built-in web UI port; `WEB_ENABLED=0` disables it. |
 | `CORS_ORIGINS` | *(empty = CORS off)* | Comma-separated browser origins allowed to call the API (GET only). |
 | `DB_PATH` | `/data/cloud-sni.db` | SQLite file. |
+| `DB_CACHE_MB` | `256` | Page cache of the importer's DB connection. Keep it well below the container memory limit (`mem_limit: 1024m` in compose). |
+| `SQLITE_TMPDIR` | `<DB_PATH dir>/tmp` | Temp space for SQLite sorts (index builds need ~1–2 GB); defaults to the data volume because `/tmp` is a small tmpfs. |
 | `REPO_DIR` | `/data/repo` | Location of the git mirror. |
 | `TRICKEST_REPO_URL` / `TRICKEST_BRANCH` / `TRICKEST_DIR` | trickest/cloud / `main` / `ssl` | Upstream source. |
 | `GIT_TIMEOUT` | `1800` | Seconds before a git operation is aborted. |

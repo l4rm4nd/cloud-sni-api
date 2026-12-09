@@ -7,9 +7,20 @@ Layout (optimised for "give me everything under example.com"):
   primary key answers with a pure B-tree range scan.
 """
 import ipaddress
+import os
 from datetime import datetime, timezone
 import sqlite3
 import threading
+
+# Page cache of the single writer connection. Imports do upserts all over a multi-GB B-tree,
+# so on slow (network/VPS) disks this matters far more than the readers' cache.
+WRITER_CACHE_MB = int(os.getenv("DB_CACHE_MB", "256"))
+
+# Secondary indexes on hosts; dropped during the very first import and rebuilt once afterwards.
+HOSTS_INDEXES = """
+CREATE INDEX IF NOT EXISTS hosts_ip ON hosts (ip);
+CREATE INDEX IF NOT EXISTS hosts_file ON hosts (file_id);
+"""
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS files (
@@ -28,8 +39,6 @@ CREATE TABLE IF NOT EXISTS hosts (
     last_seen INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (rev_host, ip)
 ) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS hosts_ip ON hosts (ip);
-CREATE INDEX IF NOT EXISTS hosts_file ON hosts (file_id);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS orgs (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
 CREATE TABLE IF NOT EXISTS org_hosts (
@@ -57,15 +66,46 @@ def unreverse_host(rev: str) -> str:
 def connect(path: str, readonly: bool = False) -> sqlite3.Connection:
     if readonly:
         con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, check_same_thread=False)
+        con.execute("PRAGMA cache_size=-65536")
     else:
+        _ensure_tmpdir(path)
         con = sqlite3.connect(path, timeout=60, check_same_thread=False)
+        con.execute(f"PRAGMA cache_size={-WRITER_CACHE_MB * 1024}")
         con.execute("PRAGMA journal_mode=WAL")
         con.execute("PRAGMA synchronous=NORMAL")
         con.executescript(SCHEMA)
+        if get_meta(con, "bulk_import") != "1":
+            con.executescript(HOSTS_INDEXES)
         _migrate(con)
-    con.execute("PRAGMA cache_size=-65536")
     con.execute("PRAGMA mmap_size=1073741824")
     return con
+
+
+def _ensure_tmpdir(path: str) -> None:
+    """SQLite spills large sorts (index builds) to temp files; the container's /tmp is a small
+    tmpfs on a read-only root, so default them to a directory next to the database."""
+    tmp = os.environ.setdefault("SQLITE_TMPDIR", os.path.join(os.path.dirname(os.path.abspath(path)), "tmp"))
+    os.makedirs(tmp, exist_ok=True)
+
+
+def has_hosts(con: sqlite3.Connection) -> bool:
+    return con.execute("SELECT 1 FROM hosts LIMIT 1").fetchone() is not None
+
+
+def drop_host_indexes(con: sqlite3.Connection) -> None:
+    """Enter bulk-import mode; persisted so a restart resumes it instead of rebuilding mid-import."""
+    with con:
+        set_meta(con, "bulk_import", "1")
+        con.execute("DROP INDEX IF EXISTS hosts_ip")
+        con.execute("DROP INDEX IF EXISTS hosts_file")
+
+
+def create_host_indexes(con: sqlite3.Connection) -> None:
+    """Leave bulk-import mode: build the indexes and recompute the per-file row counts."""
+    con.executescript(HOSTS_INDEXES)
+    with con:
+        con.execute("UPDATE files SET rows=(SELECT COUNT(*) FROM hosts WHERE file_id=files.id)")
+        con.execute("DELETE FROM meta WHERE key='bulk_import'")
 
 
 def _migrate(con: sqlite3.Connection) -> None:

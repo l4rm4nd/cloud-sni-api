@@ -57,6 +57,7 @@ def parse_line(line: str, host_re):
 
 def _flush(con, file_id: int, ts: int, batch: dict) -> None:
     # Within one run a literal name beats a wildcard; rows from older runs are simply overwritten.
+    # Keys are (rev_host, ip): inserting in primary-key order keeps B-tree writes local.
     with con:
         con.executemany(
             "INSERT INTO hosts(rev_host, ip, wildcard, file_id, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?) "
@@ -64,14 +65,17 @@ def _flush(con, file_id: int, ts: int, batch: dict) -> None:
             "wildcard=CASE WHEN hosts.last_seen = excluded.last_seen AND hosts.file_id = excluded.file_id "
             "THEN MIN(hosts.wildcard, excluded.wildcard) ELSE excluded.wildcard END, "
             "file_id=excluded.file_id, last_seen=excluded.last_seen",
-            ((db.reverse_host(h), ip, w, file_id, ts, ts) for (h, ip), w in batch.items()),
+            ((rev, ip, w, file_id, ts, ts) for (rev, ip), w in sorted(batch.items())),
         )
 
 
-def import_provider(con, provider: str, host_re, now_iso: str, progress: dict | None = None) -> dict:
+def import_provider(con, provider: str, host_re, now_iso: str, progress: dict | None = None,
+                    bulk: bool = False) -> dict:
     """Download and merge one provider file; returns a small summary dict.
 
     `progress` is a dict updated in place with "status" and "percent" for status reporting.
+    `bulk` means the hosts table started empty and has no secondary indexes: there are no stale
+    rows to purge, and the row count is left to the caller (it needs the file_id index).
     """
     progress = progress if progress is not None else {}
     name = NAME_PREFIX + provider
@@ -110,7 +114,7 @@ def import_provider(con, provider: str, host_re, now_iso: str, progress: dict | 
             received += len(raw)
             lines += 1
             for h, ip, w in parse_line(raw.decode("utf-8", errors="replace"), host_re):
-                key = (h, ip)
+                key = (db.reverse_host(h), ip)
                 batch[key] = min(batch.get(key, 1), w)
             if lines % BATCH_LINES == 0:
                 _flush(con, file_id, ts, batch)
@@ -121,6 +125,12 @@ def import_provider(con, provider: str, host_re, now_iso: str, progress: dict | 
 
     if expected and received != expected:
         raise RuntimeError(f"{name}: truncated download ({received}/{expected} bytes)")
+
+    if bulk:
+        with con:
+            con.execute("UPDATE files SET sha=?, imported_at=? WHERE id=?", (validator, now_iso, file_id))
+        progress.update(status="done", percent=100)
+        return {"provider": provider, "lines": lines, "rows": None}
 
     with con:
         new_rows = con.execute("SELECT COUNT(*) FROM hosts WHERE file_id=? AND last_seen=?", (file_id, ts)).fetchone()[0]
