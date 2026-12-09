@@ -14,7 +14,7 @@ import threading
 
 # Page cache of the single writer connection. Imports do upserts all over a multi-GB B-tree,
 # so on slow (network/VPS) disks this matters far more than the readers' cache.
-WRITER_CACHE_MB = int(os.getenv("DB_CACHE_MB", "256"))
+WRITER_CACHE_MB = max(16, min(int(os.getenv("DB_CACHE_MB", "256")), 4096))
 
 # Secondary indexes on hosts; dropped during the very first import and rebuilt once afterwards.
 HOSTS_INDEXES = """
@@ -70,7 +70,8 @@ def connect(path: str, readonly: bool = False) -> sqlite3.Connection:
     else:
         _ensure_tmpdir(path)
         con = sqlite3.connect(path, timeout=60, check_same_thread=False)
-        con.execute(f"PRAGMA cache_size={-WRITER_CACHE_MB * 1024}")
+        # PRAGMA values cannot be bound parameters; WRITER_CACHE_MB is a range-checked int.
+        con.execute(f"PRAGMA cache_size={-WRITER_CACHE_MB * 1024:d}")  # nosemgrep
         con.execute("PRAGMA journal_mode=WAL")
         con.execute("PRAGMA synchronous=NORMAL")
         con.executescript(SCHEMA)
