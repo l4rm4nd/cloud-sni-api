@@ -1,3 +1,10 @@
+## [0.4.0](https://github.com/l4rm4nd/cloud-sni-api/compare/v0.3.1...v0.4.0) (2026-12-09)
+
+
+### Features
+
+* fetch and parse kaeferjaeger sni files ([8d678d8](https://github.com/l4rm4nd/cloud-sni-api/commit/8d678d80bf5abcf075fd5f6d8e322e82a466039d))
+
 ## [0.3.1](https://github.com/l4rm4nd/cloud-sni-api/compare/v0.3.0...v0.3.1) (2026-12-05)
 
 
