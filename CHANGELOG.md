@@ -1,3 +1,10 @@
+## [0.5.0](https://github.com/l4rm4nd/cloud-sni-api/compare/v0.4.0...v0.5.0) (2026-12-09)
+
+
+### Features
+
+* percentage status progress ([9c47f12](https://github.com/l4rm4nd/cloud-sni-api/commit/9c47f12365168ecb05df031c9c22b09568567d2c))
+
 ## [0.4.0](https://github.com/l4rm4nd/cloud-sni-api/compare/v0.3.1...v0.4.0) (2026-12-09)
 
 
@@ -26,11 +33,4 @@
 ### Features
 
 * add simple dashboard ([faaaece](https://github.com/l4rm4nd/cloud-sni-api/commit/faaaece1e956c3579ee3c37285440040853d0d3b))
-
-## [0.1.0](https://github.com/l4rm4nd/cloud-sni-api/compare/596e9c380c9cdd65cf1343de952afe8785d5de18...v0.1.0) (2026-12-04)
-
-
-### Bug Fixes
-
-* Add GitHub Actions workflow for conventional commits ([596e9c3](https://github.com/l4rm4nd/cloud-sni-api/commit/596e9c380c9cdd65cf1343de952afe8785d5de18))
 
