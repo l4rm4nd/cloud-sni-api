@@ -1,3 +1,10 @@
+## [0.7.0](https://github.com/l4rm4nd/cloud-sni-api/compare/v0.6.0...v0.7.0) (2026-12-09)
+
+
+### Features
+
+* improve import time ([658170e](https://github.com/l4rm4nd/cloud-sni-api/commit/658170e96ca4616a421f503c49b69f00075fe4cb))
+
 ## [0.6.0](https://github.com/l4rm4nd/cloud-sni-api/compare/v0.5.0...v0.6.0) (2026-12-09)
 
 
@@ -25,12 +32,4 @@
 ### Bug Fixes
 
 * better ui ([5671a2d](https://github.com/l4rm4nd/cloud-sni-api/commit/5671a2d3d6316050469c1d052f33c428fd6e6d59))
-
-## [0.3.0](https://github.com/l4rm4nd/cloud-sni-api/compare/v0.2.0...v0.3.0) (2026-12-04)
-
-
-### Features
-
-* **api:** add fuzzy organization search and dataset stats ([0780a24](https://github.com/l4rm4nd/cloud-sni-api/commit/0780a24c1312b716e0ca90b857df55f02eb8ac9c))
-* **frontend:** show results in DataTables with stats and organization tab ([3db2865](https://github.com/l4rm4nd/cloud-sni-api/commit/3db28650fa03c8c06df64d50ab384f706c4196bc))
 
